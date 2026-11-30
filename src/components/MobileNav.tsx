@@ -2,14 +2,16 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { 
-  Home, 
-  ClipboardCheck, 
-  Video, 
-  Stars, 
-  Settings 
+import {
+  Home,
+  ClipboardCheck,
+  Video,
+  Stars,
+  Settings,
+  Users
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { useRepAccess } from "@/lib/useRepAccess";
 
 const navItems = [
   { label: "HOME", id: "home", href: "/dashboard", icon: Home },
@@ -19,9 +21,14 @@ const navItems = [
   { label: "Settings", id: "settings", href: "/settings", icon: Settings },
 ];
 
+// Owner or a real sales rep only — a client gets 403 from /api/rep/me and never sees it.
+const repNavItem = { label: "REPS", id: "rep", href: "/rep", icon: Users };
+
 export function MobileNav() {
   const pathname = usePathname();
   const router = useRouter();
+  const hasRepAccess = useRepAccess();
+  const items = hasRepAccess ? [...navItems, repNavItem] : navItems;
 
   const handleNavigate = (e: React.MouseEvent, href: string) => {
     // If the target is already active, don't do anything
@@ -60,7 +67,7 @@ export function MobileNav() {
         paddingBottom: 'env(safe-area-inset-bottom)',
       }}
     >
-      {navItems.map((item) => {
+      {items.map((item) => {
         const isActive = pathname === item.href || (item.href !== '/' && pathname?.startsWith(item.href));
         return (
           <Link

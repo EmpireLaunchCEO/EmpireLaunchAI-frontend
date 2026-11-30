@@ -193,7 +193,9 @@ function OnboardingContent() {
       if (url.searchParams.get('step') !== currentStep.toString()) {
         const step = currentStep.toString();
         const mode = url.searchParams.get('mode');
-        const newUrl = `${window.location.pathname}?step=${step}${mode ? `&mode=${mode}` : ''}`;
+        // The rep code must survive the step rewrite, or the signup loses it.
+        const code = url.searchParams.get('referralCode');
+        const newUrl = `${window.location.pathname}?step=${step}${mode ? `&mode=${mode}` : ''}${code ? `&referralCode=${encodeURIComponent(code)}` : ''}`;
         window.history.replaceState({}, '', newUrl);
       }
       
@@ -202,6 +204,8 @@ function OnboardingContent() {
   }, [currentStep, isMounted, userId, data]);
 
   const isPreview = searchParams.get('preview') === 'true';
+  // Rep link code from /join/<code> — captured at signup, sent to /api/auth/register.
+  const referralCode = searchParams.get('referralCode');
   const [isLoginMode, setIsLoginMode] = useState(searchParams.get('mode') === 'login');
 
   // Prefill referring salesperson's first name from ?ref= (their link auto-fills it)
@@ -534,6 +538,7 @@ function OnboardingContent() {
               <motion.div key="step2" initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -20 }}>
                 <SignUpForm
                   initialMode={isLoginMode ? 'login' : 'signup'}
+                  referralCode={referralCode}
                   onSuccess={async (uid, _email, nameFromForm, referralFromForm) => {
                     setUserId(uid);
                     if (nameFromForm) setClientName(nameFromForm);
