@@ -12,10 +12,12 @@ import {
   BarChart3,
   ShieldCheck,
   Video,
-  Sparkles
+  Sparkles,
+  Users
 } from 'lucide-react';
 import { BrandedGlobe } from '@/components/BrandedGlobe';
 import { cn } from '@/lib/utils';
+import { useRepAccess } from '@/lib/useRepAccess';
 
 import { useEmpire } from '@/lib/EmpireContext';
 import { analyticsService, empireService } from '@/lib/api-service';
@@ -28,9 +30,14 @@ const navItems = [
   { name: 'Settings', href: '/settings', icon: Settings },
 ];
 
+// Owner or a real sales rep only — a client gets 403 from /api/rep/me and never sees it.
+const repNavItem = { name: 'REPS', href: '/rep', icon: Users };
+
 export function Sidebar() {
   const pathname = usePathname();
   const { activeEmpire, isAdmin, setIsAdmin, setIsPaid } = useEmpire();
+  const hasRepAccess = useRepAccess();
+  const items = hasRepAccess ? [...navItems, repNavItem] : navItems;
   const brandName = (isAdmin || !activeEmpire?.name || activeEmpire?.name === 'HOME BASE') ? "EmpireLaunch AI" : activeEmpire.name;
   const displayNiche = (isAdmin && (!activeEmpire?.niche || activeEmpire?.niche === 'Niche Pending')) ? "AI Business Automation" : (activeEmpire?.niche || "your niche");
 
@@ -56,7 +63,7 @@ export function Sidebar() {
         </div>
 
         <nav className="flex-1 px-4 py-4 space-y-1 overflow-y-auto no-scrollbar relative z-[5001]">
-          {navItems.map((item) => {
+          {items.map((item) => {
             const isActive = pathname === item.href || (item.href !== '/' && pathname?.startsWith(item.href));
             return (
               <Link

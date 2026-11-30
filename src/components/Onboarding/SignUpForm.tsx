@@ -10,9 +10,11 @@ import { BrandedGlobe } from '@/components/BrandedGlobe';
 interface SignUpFormProps {
   onSuccess: (userId: string, email: string, clientName?: string, referral?: string) => void;
   initialMode?: 'signup' | 'login';
+  /** Rep link code from /join/<code>. Sent to register only; never on login. */
+  referralCode?: string | null;
 }
 
-export const SignUpForm = ({ onSuccess, initialMode = 'signup' }: SignUpFormProps) => {
+export const SignUpForm = ({ onSuccess, initialMode = 'signup', referralCode }: SignUpFormProps) => {
   const [clientName, setClientName] = useState('');
   const [referral, setReferral] = useState('');
   const [email, setEmail] = useState('');
@@ -49,7 +51,12 @@ export const SignUpForm = ({ onSuccess, initialMode = 'signup' }: SignUpFormProp
         body = { email, password };
       } else {
         endpoint = '/api/auth/register';
+        // `referral` is the legacy free-text salesperson name; `referralCode` is the
+        // rep link's code. They are separate and the code never goes in `referral`.
         body = { email, password, clientName: clientName.trim(), referral: referral.trim() };
+        if (referralCode && referralCode.trim()) {
+          body.referralCode = referralCode.trim();
+        }
       }
 
       const response = await fetch(`${API_URL}${endpoint}`, {
