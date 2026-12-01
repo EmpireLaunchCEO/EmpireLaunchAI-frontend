@@ -544,6 +544,28 @@ export function NeuralDispatchCenter() {
                   dropped {currentApproval.payload.repetitive.dropped.map((d: any) => `scene ${d.sceneNumber} (matched ${d.matchSceneNumber})`).join(', ')}
                 </p>
               ) : null}
+              {/* THE EDIT CARD TELLS THE TRUTH: the picks the file was made
+                  with, and the before/after length — all read from the payload
+                  `editCutService` wrote. A clip with no speech says so rather
+                  than claiming captions that are not in the picture. */}
+              {currentApproval?.payload?.captions ? (
+                <div className="mt-2 space-y-0.5">
+                  <p className="text-[10px] font-black uppercase tracking-widest text-slate-300">
+                    {currentApproval.payload.captionsApplied
+                      ? `Captions: ${currentApproval.payload.captions.fontLabel} \u00b7 ${currentApproval.payload.captions.colourLabel} \u00b7 ${currentApproval.payload.captions.sizeLabel}`
+                      : 'No captions \u2014 no speech was found in this clip'}
+                  </p>
+                  {typeof currentApproval.payload.originalDurationSeconds === 'number' && typeof currentApproval.payload.deliveredDurationSeconds === 'number' ? (
+                    <p className="text-[10px] font-bold text-slate-500 uppercase tracking-widest">
+                      {currentApproval.payload.originalDurationSeconds.toFixed(1)}s \u2192 {currentApproval.payload.deliveredDurationSeconds.toFixed(1)}s
+                      {typeof currentApproval.payload.cutsApplied === 'number' ? ` \u00b7 ${currentApproval.payload.cutsApplied} cut${currentApproval.payload.cutsApplied === 1 ? '' : 's'}` : ''}
+                    </p>
+                  ) : null}
+                  {!currentApproval.payload.captionsApplied && currentApproval.payload.captions.note ? (
+                    <p className="text-[10px] font-medium text-slate-500">{currentApproval.payload.captions.note}</p>
+                  ) : null}
+                </div>
+              ) : null}
             </div>
           </div>
           <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-[10px] font-black uppercase tracking-widest">

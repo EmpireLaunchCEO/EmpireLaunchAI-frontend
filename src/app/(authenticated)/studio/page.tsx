@@ -68,6 +68,51 @@ const FACELESS_LAUNCH_CONFIRMATION_TEXT = 'Generating video, may take up to 10 m
 const currentUserId = (): string =>
   (typeof window !== 'undefined' && (localStorage.getItem('empire_userId') || localStorage.getItem('empireUserId'))) || '';
 
+// ─── EDIT: the client's three caption picks ─────────────────────────────────
+// Owner (Nov 30): "They should be able to select font style, color, and size".
+// These are PRESETS, not free text, and the keys below are the backend's own
+// allowlist keys (`editCaptionsService`: CAPTION_FONTS / CAPTION_COLOURS /
+// CAPTION_SIZES). The backend maps each value to a row of its table and falls
+// back to the default for anything it does not recognise, so a stale UI can
+// never inject an ffmpeg argument.
+const CAPTION_FONT_OPTIONS = [
+  { key: 'clean', label: 'Clean' },
+  { key: 'classic', label: 'Classic' },
+  { key: 'typewriter', label: 'Typewriter' },
+] as const;
+const CAPTION_COLOUR_OPTIONS = [
+  { key: 'white', label: 'White', swatch: '#FFFFFF' },
+  { key: 'black', label: 'Black', swatch: '#000000' },
+  { key: 'yellow', label: 'Yellow', swatch: '#FFE94A' },
+  { key: 'aqua', label: 'Aqua', swatch: '#38E8FF' },
+  { key: 'pink', label: 'Pink', swatch: '#FF5FA2' },
+  { key: 'lime', label: 'Lime', swatch: '#B6FF3B' },
+] as const;
+const CAPTION_SIZE_OPTIONS = [
+  { key: 'small', label: 'Small' },
+  { key: 'medium', label: 'Medium' },
+  { key: 'large', label: 'Large' },
+] as const;
+
+type CaptionFontKey = (typeof CAPTION_FONT_OPTIONS)[number]['key'];
+type CaptionColourKey = (typeof CAPTION_COLOUR_OPTIONS)[number]['key'];
+type CaptionSizeKey = (typeof CAPTION_SIZE_OPTIONS)[number]['key'];
+
+// Defaults: Clean / White / Medium — the same defaults the backend applies when
+// the client changes nothing, so the request works either way.
+const DEFAULT_CAPTION_FONT: CaptionFontKey = 'clean';
+const DEFAULT_CAPTION_COLOUR: CaptionColourKey = 'white';
+const DEFAULT_CAPTION_SIZE: CaptionSizeKey = 'medium';
+
+// Seconds as the card shows them — "\u2014" when the server did not report one.
+const formatEditSeconds = (value: any): string =>
+  typeof value === 'number' && isFinite(value) ? `${value.toFixed(1)}s` : '\u2014';
+
+// The server's own upload cap (`cinemaController` multer: fileSize 200MB). The
+// drop zone used to advertise 500MB and multer answered a bigger file with a
+// bare 500, so the file is refused here — before a byte is sent.
+const RAW_VIDEO_MAX_BYTES = 200 * 1024 * 1024;
+
 export default function StudioPage() {
   const [isDemoMode, setIsDemoMode] = useState(false);
   const { activeEmpire: empireData, registerRefreshHandler, isAdmin, userEmail } = useEmpire();
@@ -255,6 +300,18 @@ export default function StudioPage() {
 
   // Handle Raw Video file selection
   const handleRawVideoSelect = async (file: File) => {
+    // The server refuses anything over 200MB, so refuse it here first with a
+    // plain sentence instead of letting multer answer with a bare 500.
+    if (file.size > RAW_VIDEO_MAX_BYTES) {
+      const sizeMb = (file.size / (1024 * 1024)).toFixed(1);
+      setRawVideoUpload({ file: null, preview: null, status: 'idle', progress: 0 });
+      setEditStatus('error');
+      setEditResult(null);
+      setEditError(
+        `That clip is ${sizeMb}MB and the limit is 200MB. Trim it down or export a smaller version, then upload it again.`
+      );
+      return;
+    }
     const preview = URL.createObjectURL(file);
     setRawVideoUpload({ file, preview, status: 'selected', progress: 0 });
     
@@ -474,18 +531,28 @@ export default function StudioPage() {
     }
   };
 
-  // AI Video Editor — Empire Polish (Cuts, Captions, Music)
+  // AI Video Editor — Cuts and Captions (music is never built: the client picks
+  // their own track in the app they post on).
   const [editStatus, setEditStatus] = useState<'idle' | 'processing' | 'done' | 'error'>('idle');
   const [editError, setEditError] = useState<string | null>(null);
+  // The three picks. Defaults are the backend's own defaults, so a client who
+  // changes nothing still sends a complete, valid request.
+  const [captionFont, setCaptionFont] = useState<CaptionFontKey>(DEFAULT_CAPTION_FONT);
+  const [captionColour, setCaptionColour] = useState<CaptionColourKey>(DEFAULT_CAPTION_COLOUR);
+  const [captionSize, setCaptionSize] = useState<CaptionSizeKey>(DEFAULT_CAPTION_SIZE);
+  // What the run actually did, as the server reported it — the card reads this,
+  // never a guess of our own.
+  const [editResult, setEditResult] = useState<any | null>(null);
 
-  const handleEnhanceVideo = async (_finalIdea: string) => {
+  const handleEnhanceVideo = async (finalIdea: string) => {
     if (rawVideoUpload.status !== 'complete' || !rawVideoUpload.metadata?.videoUrl) {
-      setEditError('Upload a raw video clip first — then use Generate to apply the Empire Polish.');
+      setEditError('Upload a raw video clip first — then use Generate to cut it and caption it.');
       setEditStatus('error');
       return;
     }
     setEditStatus('processing');
     setEditError(null);
+    setEditResult(null);
     try {
       const userId = localStorage.getItem('empireUserId') || localStorage.getItem('empire_userId') || '';
       const res = await fetch(`${API_URL}/api/cinema/enhance-video`, {
@@ -497,22 +564,31 @@ export default function StudioPage() {
         },
         body: JSON.stringify({
           userId,
-          videoPath: rawVideoUpload.metadata.videoUrl
+          videoPath: rawVideoUpload.metadata.videoUrl,
+          // The backend's field name for the three picks is `captionStyle`
+          // (`cinemaController.enhanceVideo` → `editCutService.runEditCut`).
+          captionStyle: { font: captionFont, colour: captionColour, size: captionSize },
+          // What the client actually said in the Edit chat travels with the
+          // request instead of being discarded. NOTE: the live enhance route
+          // reads `videoPath` and `captionStyle` only — it does not yet act on
+          // `idea`, so the UI must not claim it changes the picture.
+          idea: finalIdea || undefined
         })
       });
       if (!res.ok) {
         const errData = await res.json().catch(() => null);
-        throw new Error(errData?.error || 'Enhancement failed');
+        throw new Error(errData?.error || 'The edit failed');
       }
       const data = await res.json();
       if (data?.asset?.status === 'failed' && data?.asset?.error) {
         throw new Error(data.asset.error);
       }
+      setEditResult(data);
       setEditStatus('done');
       fetchUsage();
     } catch (error) {
       console.error('Enhance error:', error);
-      setEditError(error instanceof Error ? error.message : 'Video enhancement failed. Please try again.');
+      setEditError(error instanceof Error ? error.message : 'The edit failed. Please try again.');
       setEditStatus('error');
     }
   };
@@ -1460,8 +1536,83 @@ export default function StudioPage() {
                   <div>
                     <h3 className="font-black text-foreground text-sm uppercase tracking-tight italic">AI Video Editor</h3>
                     <p className="text-[9px] text-muted-foreground font-bold uppercase tracking-wider">
-                      Upload raw clips — I'll apply the Empire Polish (Cuts, Captions, Music)
+                      Upload raw clips — I'll apply the Empire Polish (Cuts and Captions)
                     </p>
+                  </div>
+                </div>
+
+                {/* THE THREE PICKS (owner, Nov 30: "select font style, color,
+                    and size"). Presets only; the defaults are the backend's own,
+                    so a client who changes nothing still sends a full request.
+                    Disabled mid-run so the card cannot describe picks the file
+                    was not made with. */}
+                <div className="space-y-1.5">
+                  <p className="text-[9px] font-black text-slate-400 uppercase tracking-widest">Caption font</p>
+                  <div className="flex flex-wrap gap-2">
+                    {CAPTION_FONT_OPTIONS.map((option) => (
+                      <button
+                        key={option.key}
+                        type="button"
+                        onClick={() => setCaptionFont(option.key)}
+                        disabled={editStatus === 'processing'}
+                        className={cn(
+                          "px-3 py-1.5 rounded-xl border text-[10px] font-black uppercase tracking-widest transition-all disabled:opacity-40",
+                          captionFont === option.key
+                            ? "bg-primary/20 border-primary/50 text-primary"
+                            : "bg-slate-800/50 border-white/10 text-slate-400 hover:text-white hover:border-white/30"
+                        )}
+                      >
+                        {option.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <p className="text-[9px] font-black text-slate-400 uppercase tracking-widest">Caption colour</p>
+                  <div className="flex flex-wrap gap-2">
+                    {CAPTION_COLOUR_OPTIONS.map((option) => (
+                      <button
+                        key={option.key}
+                        type="button"
+                        onClick={() => setCaptionColour(option.key)}
+                        disabled={editStatus === 'processing'}
+                        className={cn(
+                          "flex items-center gap-2 px-3 py-1.5 rounded-xl border text-[10px] font-black uppercase tracking-widest transition-all disabled:opacity-40",
+                          captionColour === option.key
+                            ? "bg-primary/20 border-primary/50 text-primary"
+                            : "bg-slate-800/50 border-white/10 text-slate-400 hover:text-white hover:border-white/30"
+                        )}
+                      >
+                        <span
+                          className="w-2.5 h-2.5 rounded-full border border-white/30"
+                          style={{ backgroundColor: option.swatch }}
+                        />
+                        {option.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <p className="text-[9px] font-black text-slate-400 uppercase tracking-widest">Caption size</p>
+                  <div className="flex flex-wrap gap-2">
+                    {CAPTION_SIZE_OPTIONS.map((option) => (
+                      <button
+                        key={option.key}
+                        type="button"
+                        onClick={() => setCaptionSize(option.key)}
+                        disabled={editStatus === 'processing'}
+                        className={cn(
+                          "px-3 py-1.5 rounded-xl border text-[10px] font-black uppercase tracking-widest transition-all disabled:opacity-40",
+                          captionSize === option.key
+                            ? "bg-primary/20 border-primary/50 text-primary"
+                            : "bg-slate-800/50 border-white/10 text-slate-400 hover:text-white hover:border-white/30"
+                        )}
+                      >
+                        {option.label}
+                      </button>
+                    ))}
                   </div>
                 </div>
 
@@ -1476,8 +1627,8 @@ export default function StudioPage() {
                 {editStatus === 'processing' && (
                   <div className="flex flex-col items-center justify-center py-10 gap-3">
                     <BrandedGlobe size="md" spinning={true} className="animate-pulse" />
-                    <p className="text-xs font-black text-foreground uppercase tracking-widest animate-pulse">Applying Empire Polish...</p>
-                    <p className="text-[10px] text-muted-foreground">Color grading, cuts, captions & music</p>
+                    <p className="text-xs font-black text-foreground uppercase tracking-widest animate-pulse">Cutting and captioning...</p>
+                    <p className="text-[10px] text-muted-foreground">Filler words and dead air out, your captions burnt in</p>
                   </div>
                 )}
                 {editStatus === 'done' && (
@@ -1489,12 +1640,31 @@ export default function StudioPage() {
                         <p className="text-[9px] font-bold text-emerald-500/70 uppercase tracking-wider mt-0.5">Ready to view on Operations</p>
                       </div>
                     </div>
+                    {/* WHAT THE FILE ACTUALLY IS — read off the server's own
+                        report, never assumed. A clip with no speech ships
+                        uncaptioned and the card says so. */}
+                    {editResult && (
+                      <div className="px-4 py-3 rounded-2xl bg-slate-800/40 border border-white/10 space-y-1">
+                        <p className="text-[10px] font-black text-white uppercase tracking-widest">
+                          {editResult?.captions?.applied
+                            ? `Captions: ${editResult.captions.fontLabel} \u00b7 ${editResult.captions.colourLabel} \u00b7 ${editResult.captions.sizeLabel}`
+                            : 'No captions on this one \u2014 no speech was found in the clip'}
+                        </p>
+                        <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+                          {formatEditSeconds(editResult?.asset?.metadata?.originalDurationSeconds)} \u2192 {formatEditSeconds(editResult?.asset?.metadata?.deliveredDurationSeconds)}
+                          {editResult?.asset?.metadata?.removedSeconds ? ` \u00b7 ${Number(editResult.asset.metadata.removedSeconds).toFixed(1)}s tighter` : ''}
+                        </p>
+                        {editResult?.message ? (
+                          <p className="text-[10px] font-medium text-slate-400 leading-relaxed">{editResult.message}</p>
+                        ) : null}
+                      </div>
+                    )}
                     <Link href="/empire-center" className="flex items-center justify-center gap-2 px-4 py-3 rounded-2xl bg-primary/10 border border-primary/20 hover:bg-primary/20 transition-all">
                       <ChevronRight className="w-4 h-4 text-primary" />
                       <span className="text-[10px] font-black text-primary uppercase tracking-wider">Go to Operations to View</span>
                     </Link>
                     <button
-                      onClick={() => { setEditStatus('idle'); setRawVideoUpload(p => ({ ...p, status: 'idle', file: null, preview: null, metadata: null })); }}
+                      onClick={() => { setEditStatus('idle'); setEditResult(null); setRawVideoUpload(p => ({ ...p, status: 'idle', file: null, preview: null, metadata: null })); }}
                       className="w-full py-2.5 rounded-xl bg-white/5 border border-white/10 text-white/60 hover:text-white hover:border-white/30 text-xs font-bold uppercase tracking-widest transition-all"
                     >
                       Edit Another Video
