@@ -624,6 +624,13 @@ export default function StudioPage() {
   // What the run actually did, as the server reported it — the card reads this,
   // never a guess of our own.
   const [editResult, setEditResult] = useState<any | null>(null);
+  // A FAILED EDIT IS A QUESTION IN THE CHAT, not a dead-end red banner.
+  // The server's cause travels back as `chat` turns and is injected into the
+  // editor consultant exactly like a refused launch's question is.
+  const [editFailureTurns, setEditFailureTurns] = useState<{
+    token: string;
+    turns: { role: 'user' | 'assistant'; content: string; options?: string[] }[];
+  } | null>(null);
 
   const handleEnhanceVideo = async (finalIdea: string) => {
     if (rawVideoUpload.status !== 'complete' || !rawVideoUpload.metadata?.videoUrl) {
@@ -661,13 +668,17 @@ export default function StudioPage() {
           idea: finalIdea || undefined
         })
       });
-      if (!res.ok) {
-        const errData = await res.json().catch(() => null);
-        throw new Error(errData?.error || 'The edit failed');
-      }
-      const data = await res.json();
-      if (data?.asset?.status === 'failed' && data?.asset?.error) {
-        throw new Error(data.asset.error);
+      const data = await res.json().catch(() => null);
+      const failureChat = Array.isArray(data?.chat) && data.chat.length > 0 ? data.chat : null;
+      if (!res.ok || data?.asset?.status === 'failed') {
+        if (failureChat) {
+          // The cause named itself: one question she can answer, in the chat.
+          setEditFailureTurns({ token: String(Date.now()), turns: failureChat });
+          setEditStatus('idle');
+          setEditError(null);
+          return;
+        }
+        throw new Error(data?.error || 'The edit failed');
       }
       setEditResult(data);
       setEditStatus('done');
@@ -1839,7 +1850,7 @@ export default function StudioPage() {
                   </div>
                 )}
 
-                <InlineConsultant context="editor" onGenerate={handleEnhanceVideo} isParentGenerating={editStatus === 'processing'} empireContext={{ niche: userNiche || empireData?.niche, angle: empireData?.angle, targetCustomers: empireData?.targetCustomers, businessGoals: empireData?.businessGoals }} />
+                <InlineConsultant context="editor" onGenerate={handleEnhanceVideo} isParentGenerating={editStatus === 'processing'} empireContext={{ niche: userNiche || empireData?.niche, angle: empireData?.angle, targetCustomers: empireData?.targetCustomers, businessGoals: empireData?.businessGoals }} injectedTurns={editFailureTurns} />
               </div>
               )}
 
