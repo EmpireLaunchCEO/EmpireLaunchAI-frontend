@@ -38,7 +38,7 @@ const typeConfig = {
     label: 'Upload Raw Video Material',
     accept: 'video/mp4,video/quicktime,video/webm',
     hint: 'MP4, MOV or WebM — Raw footage for AI editing',
-    maxSize: '500MB',
+    maxSize: '200MB',
     color: 'blue',
   },
   'source-image': {

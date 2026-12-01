@@ -200,7 +200,7 @@ export function InlineConsultant({ context, initialMessage, className, idea, onG
       // Default initial messages based on context
       const defaults: Record<string, string> = {
         video: "Let's design your video together. What visuals are you imagining? Tell me about backgrounds, effects (sparkles, transitions, overlays), color schemes, and any specific elements you want. I'll refine the script around your vision.",
-        editor: "Upload your clips and tell me how you want it to look. Any specific background style, effects, or on-screen graphics? Should I prioritize fast cuts or cinematic transitions?",
+        editor: "Upload your clip and pick the caption font, colour and size above. I'll cut the filler words and the dead air, then burn your captions in. Tell me anything about the clip you want me to know.",
         faceless: "What niche should we dominate? Describe the vibe — backgrounds, motion graphics, overlays, text styles. I'll pull trending footage and build the visuals around your preferences.",
         design: "Describe your product vision in detail — colors, materials, backgrounds, sparkles or effects, layout style. I'll cross-reference it with current market-winning DNA and suggest refinements.",
         'neural-twin': "Once your photo is uploaded, I can script your twin. What's the main goal? Also, what background setting, effects, or visual style do you want for the video?"
