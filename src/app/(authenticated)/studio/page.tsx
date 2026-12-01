@@ -68,13 +68,21 @@ const FACELESS_LAUNCH_CONFIRMATION_TEXT = 'Generating video, may take up to 10 m
 const currentUserId = (): string =>
   (typeof window !== 'undefined' && (localStorage.getItem('empire_userId') || localStorage.getItem('empireUserId'))) || '';
 
-// ─── EDIT: the client's three caption picks ─────────────────────────────────
+// ─── EDIT: the client's caption picks ───────────────────────────────────────
 // Owner (Nov 30): "They should be able to select font style, color, and size".
+// Owner (Dec 1): captions are OPT-IN — "adding captions if wanted" — and asked
+// where the words should sit she answered "b": SPREAD DOWN THE FRAME.
+//
 // These are PRESETS, not free text, and the keys below are the backend's own
 // allowlist keys (`editCaptionsService`: CAPTION_FONTS / CAPTION_COLOURS /
-// CAPTION_SIZES). The backend maps each value to a row of its table and falls
-// back to the default for anything it does not recognise, so a stale UI can
-// never inject an ffmpeg argument.
+// CAPTION_SIZES / CAPTION_PLACEMENTS). The backend maps each value to a row of
+// its table and falls back to the default for anything it does not recognise,
+// so a stale UI can never inject an ffmpeg argument.
+//
+// The FONT list is read from `GET /api/cinema/caption-options` on mount — that
+// endpoint IS the allowlist, so a face added on the server shows up here without
+// a frontend release. The lists below are the fallback used when that call
+// fails, and they are the three faces that already shipped.
 const CAPTION_FONT_OPTIONS = [
   { key: 'clean', label: 'Clean' },
   { key: 'classic', label: 'Classic' },
@@ -93,16 +101,28 @@ const CAPTION_SIZE_OPTIONS = [
   { key: 'medium', label: 'Medium' },
   { key: 'large', label: 'Large' },
 ] as const;
+// Where the words sit. `spaced` is HER pick, so it is the default here.
+const CAPTION_PLACEMENT_OPTIONS = [
+  { key: 'top', label: 'Top', description: 'Sits at the top of the frame.' },
+  { key: 'bottom', label: 'Bottom', description: 'Sits at the bottom of the frame.' },
+  { key: 'spaced', label: 'Spaced', description: 'Spreads the words down the frame.' },
+] as const;
 
-type CaptionFontKey = (typeof CAPTION_FONT_OPTIONS)[number]['key'];
-type CaptionColourKey = (typeof CAPTION_COLOUR_OPTIONS)[number]['key'];
-type CaptionSizeKey = (typeof CAPTION_SIZE_OPTIONS)[number]['key'];
+type CaptionOption = { key: string; label: string; swatch?: string; description?: string };
 
-// Defaults: Clean / White / Medium — the same defaults the backend applies when
-// the client changes nothing, so the request works either way.
-const DEFAULT_CAPTION_FONT: CaptionFontKey = 'clean';
-const DEFAULT_CAPTION_COLOUR: CaptionColourKey = 'white';
-const DEFAULT_CAPTION_SIZE: CaptionSizeKey = 'medium';
+// Defaults: Spaced / Clean / White / Medium, captions ON. The font, colour and
+// size are the backend's own defaults; the placement is the owner's pick.
+const DEFAULT_CAPTION_FONT = 'clean';
+const DEFAULT_CAPTION_COLOUR = 'white';
+const DEFAULT_CAPTION_SIZE = 'medium';
+const DEFAULT_CAPTION_PLACEMENT = 'spaced';
+
+/** Where the words sit, in the words a client reads — never the key. */
+const captionPlacementWords = (placement: string): string => {
+  if (placement === 'top') return 'along the top';
+  if (placement === 'spaced') return 'spread down the frame';
+  return 'along the bottom';
+};
 
 // Seconds as the card shows them — "\u2014" when the server did not report one.
 const formatEditSeconds = (value: any): string =>
@@ -537,9 +557,70 @@ export default function StudioPage() {
   const [editError, setEditError] = useState<string | null>(null);
   // The three picks. Defaults are the backend's own defaults, so a client who
   // changes nothing still sends a complete, valid request.
-  const [captionFont, setCaptionFont] = useState<CaptionFontKey>(DEFAULT_CAPTION_FONT);
-  const [captionColour, setCaptionColour] = useState<CaptionColourKey>(DEFAULT_CAPTION_COLOUR);
-  const [captionSize, setCaptionSize] = useState<CaptionSizeKey>(DEFAULT_CAPTION_SIZE);
+  // Captions are opt-in (owner, Dec 1) — the switch is ON until she turns it off.
+  const [captionsEnabled, setCaptionsEnabled] = useState<boolean>(true);
+  const [captionFont, setCaptionFont] = useState<string>(DEFAULT_CAPTION_FONT);
+  const [captionColour, setCaptionColour] = useState<string>(DEFAULT_CAPTION_COLOUR);
+  const [captionSize, setCaptionSize] = useState<string>(DEFAULT_CAPTION_SIZE);
+  // Where the words sit — her pick is Spaced.
+  const [captionPlacement, setCaptionPlacement] = useState<string>(DEFAULT_CAPTION_PLACEMENT);
+  // The pickers render the SERVER's allowlist, read from
+  // `GET /api/cinema/caption-options`; the constants above are the fallback, so
+  // a failed call still leaves a usable card.
+  const [captionFontOptions, setCaptionFontOptions] = useState<CaptionOption[]>(
+    CAPTION_FONT_OPTIONS.map((o) => ({ key: o.key, label: o.label })),
+  );
+  const [captionColourOptions, setCaptionColourOptions] = useState<CaptionOption[]>(
+    CAPTION_COLOUR_OPTIONS.map((o) => ({ key: o.key, label: o.label, swatch: o.swatch })),
+  );
+  const [captionSizeOptions, setCaptionSizeOptions] = useState<CaptionOption[]>(
+    CAPTION_SIZE_OPTIONS.map((o) => ({ key: o.key, label: o.label })),
+  );
+  const [captionPlacementOptions, setCaptionPlacementOptions] = useState<CaptionOption[]>(
+    CAPTION_PLACEMENT_OPTIONS.map((o) => ({ key: o.key, label: o.label, description: o.description })),
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch(`${API_URL}/api/cinema/caption-options`, {
+          headers: { Authorization: getAuthHeader(), 'x-user-id': currentUserId() },
+        });
+        if (!res.ok) return;
+        const data = await res.json();
+        if (cancelled || !data) return;
+        const fonts = Array.isArray(data.fonts)
+          ? data.fonts
+              .filter((f: any) => f && f.key && f.installed !== false)
+              .map((f: any) => ({ key: String(f.key), label: String(f.label || f.key) }))
+          : [];
+        if (fonts.length) setCaptionFontOptions(fonts);
+        if (Array.isArray(data.colours) && data.colours.length) {
+          setCaptionColourOptions(
+            data.colours
+              .filter((c: any) => c && c.key)
+              .map((c: any) => ({ key: String(c.key), label: String(c.label || c.key), swatch: String(c.hex || '#FFFFFF') })),
+          );
+        }
+        if (Array.isArray(data.sizes) && data.sizes.length) {
+          setCaptionSizeOptions(
+            data.sizes.filter((sz: any) => sz && sz.key).map((sz: any) => ({ key: String(sz.key), label: String(sz.label || sz.key) })),
+          );
+        }
+        if (Array.isArray(data.placements) && data.placements.length) {
+          setCaptionPlacementOptions(
+            data.placements
+              .filter((pl: any) => pl && pl.key)
+              .map((pl: any) => ({ key: String(pl.key), label: String(pl.label || pl.key), description: String(pl.description || '') })),
+          );
+        }
+      } catch {
+        // Keep the fallback lists — the three faces that already shipped.
+      }
+    })();
+    return () => { cancelled = true; };
+  }, []);
   // What the run actually did, as the server reported it — the card reads this,
   // never a guess of our own.
   const [editResult, setEditResult] = useState<any | null>(null);
@@ -568,6 +649,11 @@ export default function StudioPage() {
           // The backend's field name for the three picks is `captionStyle`
           // (`cinemaController.enhanceVideo` → `editCutService.runEditCut`).
           captionStyle: { font: captionFont, colour: captionColour, size: captionSize },
+          // Where the words sit, and whether there are captions at all. Both
+          // fields reach `editCutService.runEditCut`; `captionsEnabled: false`
+          // means the caption step does not run and the cut ships as it is.
+          captionPlacement,
+          captionsEnabled,
           // What the client actually said in the Edit chat travels with the
           // request instead of being discarded. NOTE: the live enhance route
           // reads `videoPath` and `captionStyle` only — it does not yet act on
@@ -1546,10 +1632,74 @@ export default function StudioPage() {
                     so a client who changes nothing still sends a full request.
                     Disabled mid-run so the card cannot describe picks the file
                     was not made with. */}
+                {/* CAPTIONS ON/OFF (owner, Dec 1: captions are opt-in). Off
+                    sends `captionsEnabled: false`, the caption step does not run
+                    at all, and the pickers below are hidden because they cannot
+                    apply to a video with no captions. */}
+                <div className="flex items-center justify-between gap-3 px-4 py-3 rounded-2xl bg-slate-800/40 border border-white/10">
+                  <div>
+                    <p className="text-[10px] font-black text-white uppercase tracking-widest">Add captions</p>
+                    <p className="text-[9px] font-bold text-slate-400 uppercase tracking-wider">
+                      {captionsEnabled ? 'Burnt into the picture after the cut' : 'No captions \u2014 you turned them off'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={captionsEnabled}
+                    aria-label="Add captions"
+                    onClick={() => setCaptionsEnabled((v) => !v)}
+                    disabled={editStatus === 'processing'}
+                    className={cn(
+                      "relative w-12 h-6 rounded-full border transition-all disabled:opacity-40",
+                      captionsEnabled ? "bg-primary/30 border-primary/60" : "bg-slate-700/60 border-white/10"
+                    )}
+                  >
+                    <span
+                      className={cn(
+                        "absolute top-0.5 rounded-full transition-all",
+                        captionsEnabled ? "left-[26px] bg-primary" : "left-0.5 bg-slate-400"
+                      )}
+                      style={{ width: '18px', height: '18px' }}
+                    />
+                  </button>
+                </div>
+
+                {captionsEnabled && (
+                  <>
+                {/* WHERE THE WORDS SIT — her pick is Spaced: the words spread
+                    down the frame, one word per line, evenly spaced. */}
+                <div className="space-y-1.5">
+                  <p className="text-[9px] font-black text-slate-400 uppercase tracking-widest">Caption placement</p>
+                  <div className="flex flex-wrap gap-2">
+                    {captionPlacementOptions.map((option) => (
+                      <button
+                        key={option.key}
+                        type="button"
+                        onClick={() => setCaptionPlacement(option.key)}
+                        disabled={editStatus === 'processing'}
+                        title={option.description}
+                        className={cn(
+                          "px-3 py-1.5 rounded-xl border text-[10px] font-black uppercase tracking-widest transition-all disabled:opacity-40",
+                          captionPlacement === option.key
+                            ? "bg-primary/20 border-primary/50 text-primary"
+                            : "bg-slate-800/50 border-white/10 text-slate-400 hover:text-white hover:border-white/30"
+                        )}
+                      >
+                        {option.label}
+                      </button>
+                    ))}
+                  </div>
+                  <p className="text-[9px] font-bold text-slate-500">
+                    {captionPlacementOptions.find((o) => o.key === captionPlacement)?.description
+                      || 'Spreads the words down the frame.'}
+                  </p>
+                </div>
+
                 <div className="space-y-1.5">
                   <p className="text-[9px] font-black text-slate-400 uppercase tracking-widest">Caption font</p>
                   <div className="flex flex-wrap gap-2">
-                    {CAPTION_FONT_OPTIONS.map((option) => (
+                    {captionFontOptions.map((option) => (
                       <button
                         key={option.key}
                         type="button"
@@ -1571,7 +1721,7 @@ export default function StudioPage() {
                 <div className="space-y-1.5">
                   <p className="text-[9px] font-black text-slate-400 uppercase tracking-widest">Caption colour</p>
                   <div className="flex flex-wrap gap-2">
-                    {CAPTION_COLOUR_OPTIONS.map((option) => (
+                    {captionColourOptions.map((option) => (
                       <button
                         key={option.key}
                         type="button"
@@ -1597,7 +1747,7 @@ export default function StudioPage() {
                 <div className="space-y-1.5">
                   <p className="text-[9px] font-black text-slate-400 uppercase tracking-widest">Caption size</p>
                   <div className="flex flex-wrap gap-2">
-                    {CAPTION_SIZE_OPTIONS.map((option) => (
+                    {captionSizeOptions.map((option) => (
                       <button
                         key={option.key}
                         type="button"
@@ -1616,6 +1766,9 @@ export default function StudioPage() {
                   </div>
                 </div>
 
+                  </>
+                )}
+
                 <FileUploadDropZone
                   type="raw-video"
                   state={rawVideoUpload}
@@ -1627,8 +1780,14 @@ export default function StudioPage() {
                 {editStatus === 'processing' && (
                   <div className="flex flex-col items-center justify-center py-10 gap-3">
                     <BrandedGlobe size="md" spinning={true} className="animate-pulse" />
-                    <p className="text-xs font-black text-foreground uppercase tracking-widest animate-pulse">Cutting and captioning...</p>
-                    <p className="text-[10px] text-muted-foreground">Filler words and dead air out, your captions burnt in</p>
+                    <p className="text-xs font-black text-foreground uppercase tracking-widest animate-pulse">
+                      {captionsEnabled ? 'Cutting and captioning...' : 'Cutting...'}
+                    </p>
+                    <p className="text-[10px] text-muted-foreground">
+                      {captionsEnabled
+                        ? 'Filler words and dead air out, your captions burnt in'
+                        : 'Filler words and dead air out — no captions, you turned them off'}
+                    </p>
                   </div>
                 )}
                 {editStatus === 'done' && (
@@ -1647,8 +1806,10 @@ export default function StudioPage() {
                       <div className="px-4 py-3 rounded-2xl bg-slate-800/40 border border-white/10 space-y-1">
                         <p className="text-[10px] font-black text-white uppercase tracking-widest">
                           {editResult?.captions?.applied
-                            ? `Captions: ${editResult.captions.fontLabel} \u00b7 ${editResult.captions.colourLabel} \u00b7 ${editResult.captions.sizeLabel}`
-                            : 'No captions on this one \u2014 no speech was found in the clip'}
+                            ? `Captions ${captionPlacementWords(editResult.captions.placement)} \u00b7 ${editResult.captions.fontLabel} \u00b7 ${editResult.captions.colourLabel} \u00b7 ${editResult.captions.sizeLabel}`
+                            : editResult?.captions?.enabled === false
+                              ? 'No captions \u2014 you turned them off'
+                              : 'No captions on this one \u2014 no speech was found in the clip'}
                         </p>
                         <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
                           {formatEditSeconds(editResult?.asset?.metadata?.originalDurationSeconds)} \u2192 {formatEditSeconds(editResult?.asset?.metadata?.deliveredDurationSeconds)}
