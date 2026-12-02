@@ -7,6 +7,7 @@ import { Stars, LayoutDashboard, Globe, Briefcase, ChevronRight, AlertCircle, Sp
 import { motion, AnimatePresence } from 'framer-motion';
 import { useEmpire } from '@/lib/EmpireContext';
 import { analyticsService, empireService, getEmpireUserId } from '@/lib/api-service';
+import { authHeaders } from '@/lib/authToken';
 import { API_URL, OWNER_EMAIL } from '@/lib/config';
 import { PullToRefresh } from '@/components/Dashboard/PullToRefresh';
 import { BrandedGlobe } from '@/components/BrandedGlobe';
@@ -149,7 +150,9 @@ export default function Dashboard() {
         // Call renewal check endpoint for accurate status
         const res = await fetch(`${API_URL}/api/subscriptions/check-renewal`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          // Authenticated route: without the session header the backend answers
+          // 401 and the app-wide watcher would tear down a freshly-made session.
+          headers: authHeaders({ 'Content-Type': 'application/json' }),
           body: JSON.stringify({ userId }),
         });
         
@@ -203,7 +206,9 @@ export default function Dashboard() {
         }
         
         // Fallback: check old subscriptions endpoint
-        const fallbackRes = await fetch(`${API_URL}/api/subscriptions/${userId}`);
+        const fallbackRes = await fetch(`${API_URL}/api/subscriptions/${userId}`, {
+          headers: authHeaders(),
+        });
         if (fallbackRes.ok) {
           const fallbackData = await fallbackRes.json();
           setSubscriptionStatus(fallbackData.count > 0 ? 'active' : 'none');

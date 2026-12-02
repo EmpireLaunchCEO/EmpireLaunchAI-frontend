@@ -543,10 +543,10 @@ function OnboardingContent() {
                     setUserId(uid);
                     if (nameFromForm) setClientName(nameFromForm);
                     if (referralFromForm) setReferral(referralFromForm);
-                    // A returning owner signs in: straight to the dashboard,
+                    // A returning client signs in: straight into the Studio,
                     // never through the plan-buying step.
                     if (isLoginMode) {
-                      window.location.href = '/dashboard';
+                      window.location.href = '/studio';
                       return;
                     }
                     if (accessKey.trim()) {

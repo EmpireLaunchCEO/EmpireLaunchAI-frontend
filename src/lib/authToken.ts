@@ -159,7 +159,12 @@ export const installAuthWatcher = (): void => {
     const res = await originalFetch(input, init);
     if (res.status === 401) {
       const raw = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
-      if (raw.startsWith('/api/') || raw.startsWith(`${API_URL}/api/`)) handleUnauthorized();
+      // A 401 on a request that carried no session says nothing about the
+      // session: only a rejected token may end it. Without this guard one
+      // unauthenticated call on a page would wipe a session it never used.
+      const sent = new Headers((init && init.headers) || (input instanceof Request ? input.headers : undefined));
+      const carriedToken = sent.has('Authorization');
+      if (carriedToken && (raw.startsWith('/api/') || raw.startsWith(`${API_URL}/api/`))) handleUnauthorized();
     }
     return res;
   };
