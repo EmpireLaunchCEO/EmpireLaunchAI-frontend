@@ -124,6 +124,13 @@ const captionPlacementWords = (placement: string): string => {
   return 'along the bottom';
 };
 
+// THE CAPTION RECORD THE CARD READS — the server's own, at the one place
+// `POST /api/cinema/enhance-video` files it. The body's `message` sentence is
+// built from this same object on the server, so the headline and the body can
+// never say different things about the same file.
+const editCaptionsRecord = (result: any): any =>
+  result?.asset?.metadata?.captions ?? result?.edit?.captions ?? null;
+
 // Seconds as the card shows them — "\u2014" when the server did not report one.
 const formatEditSeconds = (value: any): string =>
   typeof value === 'number' && isFinite(value) ? `${value.toFixed(1)}s` : '\u2014';
@@ -1813,12 +1820,20 @@ export default function StudioPage() {
                     {/* WHAT THE FILE ACTUALLY IS — read off the server's own
                         report, never assumed. A clip with no speech ships
                         uncaptioned and the card says so. */}
-                    {editResult && (
+                    {editResult && (() => {
+                      // THE ONE RECORD BOTH LINES READ. POST /api/cinema/enhance-video
+                      // files the caption record at asset.metadata.captions (mirrored at
+                      // edit.captions) and builds its own `message` sentence from that
+                      // same object. The headline used to read a top-level `captions`
+                      // the route never fills, so a run with cues really burnt into the
+                      // file still announced "no speech was found".
+                      const captions = editCaptionsRecord(editResult);
+                      return (
                       <div className="px-4 py-3 rounded-2xl bg-slate-800/40 border border-white/10 space-y-1">
                         <p className="text-[10px] font-black text-white uppercase tracking-widest">
-                          {editResult?.captions?.applied
-                            ? `Captions ${captionPlacementWords(editResult.captions.placement)} \u00b7 ${editResult.captions.fontLabel} \u00b7 ${editResult.captions.colourLabel} \u00b7 ${editResult.captions.sizeLabel}`
-                            : editResult?.captions?.enabled === false
+                          {captions?.applied
+                            ? `Captions ${captionPlacementWords(captions.placement)} \u00b7 ${captions.fontLabel} \u00b7 ${captions.colourLabel} \u00b7 ${captions.sizeLabel}`
+                            : captions?.enabled === false
                               ? 'No captions \u2014 you turned them off'
                               : 'No captions on this one \u2014 no speech was found in the clip'}
                         </p>
@@ -1830,7 +1845,8 @@ export default function StudioPage() {
                           <p className="text-[10px] font-medium text-slate-400 leading-relaxed">{editResult.message}</p>
                         ) : null}
                       </div>
-                    )}
+                      );
+                    })()}
                     <Link href="/empire-center" className="flex items-center justify-center gap-2 px-4 py-3 rounded-2xl bg-primary/10 border border-primary/20 hover:bg-primary/20 transition-all">
                       <ChevronRight className="w-4 h-4 text-primary" />
                       <span className="text-[10px] font-black text-primary uppercase tracking-wider">Go to Operations to View</span>
