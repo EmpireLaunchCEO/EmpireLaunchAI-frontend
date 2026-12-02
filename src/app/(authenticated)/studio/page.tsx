@@ -571,6 +571,12 @@ export default function StudioPage() {
   const [captionSize, setCaptionSize] = useState<string>(DEFAULT_CAPTION_SIZE);
   // Where the words sit — her pick is Spaced.
   const [captionPlacement, setCaptionPlacement] = useState<string>(DEFAULT_CAPTION_PLACEMENT);
+  // Which card controls SHE touched. The server lets an explicit pick outrank the
+  // sentence she types, and it can only tell a deliberate pick from an untouched
+  // default if we say so — so we say so.
+  const [captionPicked, setCaptionPicked] = useState<string[]>([]);
+  const markPicked = (field: string) =>
+    setCaptionPicked((prev) => (prev.includes(field) ? prev : [...prev, field]));
   // The pickers render the SERVER's allowlist, read from
   // `GET /api/cinema/caption-options`; the constants above are the fallback, so
   // a failed call still leaves a usable card.
@@ -668,11 +674,13 @@ export default function StudioPage() {
           // means the caption step does not run and the cut ships as it is.
           captionPlacement,
           captionsEnabled,
-          // What the client actually said in the Edit chat travels with the
-          // request instead of being discarded. NOTE: the live enhance route
-          // reads `videoPath` and `captionStyle` only — it does not yet act on
-          // `idea`, so the UI must not claim it changes the picture.
-          idea: finalIdea || undefined
+          // What the client actually said in the Edit chat. The route reads it
+          // into the picks the card already offers (captions on/off, placement,
+          // font, colour, size, how much air is kept) and the card says which one
+          // won; anything we cannot do comes back as one question instead.
+          idea: finalIdea || undefined,
+          // The controls she touched — an explicit card pick outranks her words.
+          cardPicked: captionPicked
         })
       });
       const data = await res.json().catch(() => null);
@@ -1694,7 +1702,7 @@ export default function StudioPage() {
                       <button
                         key={option.key}
                         type="button"
-                        onClick={() => setCaptionPlacement(option.key)}
+                        onClick={() => { setCaptionPlacement(option.key); markPicked('placement'); }}
                         disabled={editStatus === 'processing'}
                         title={option.description}
                         className={cn(
@@ -1721,7 +1729,7 @@ export default function StudioPage() {
                       <button
                         key={option.key}
                         type="button"
-                        onClick={() => setCaptionFont(option.key)}
+                        onClick={() => { setCaptionFont(option.key); markPicked('font'); }}
                         disabled={editStatus === 'processing'}
                         className={cn(
                           "px-3 py-1.5 rounded-xl border text-[10px] font-black uppercase tracking-widest transition-all disabled:opacity-40",
@@ -1743,7 +1751,7 @@ export default function StudioPage() {
                       <button
                         key={option.key}
                         type="button"
-                        onClick={() => setCaptionColour(option.key)}
+                        onClick={() => { setCaptionColour(option.key); markPicked('colour'); }}
                         disabled={editStatus === 'processing'}
                         className={cn(
                           "flex items-center gap-2 px-3 py-1.5 rounded-xl border text-[10px] font-black uppercase tracking-widest transition-all disabled:opacity-40",
@@ -1769,7 +1777,7 @@ export default function StudioPage() {
                       <button
                         key={option.key}
                         type="button"
-                        onClick={() => setCaptionSize(option.key)}
+                        onClick={() => { setCaptionSize(option.key); markPicked('size'); }}
                         disabled={editStatus === 'processing'}
                         className={cn(
                           "px-3 py-1.5 rounded-xl border text-[10px] font-black uppercase tracking-widest transition-all disabled:opacity-40",
