@@ -234,6 +234,10 @@ export function InlineConsultant({ context, initialMessage, className, idea, onG
             body: JSON.stringify({
               request: `My video idea: ${idea}${settledBlock()}`,
               brandId: brandId || undefined,
+              // WHICH CHAT THIS IS (owner, Dec 2). The Edit box's consultant may
+              // only ask about picks the editor can render — one placement for
+              // the whole clip — so the server needs to know it is the editor.
+              context,
               conversationHistory: [
                 ...(settledFacts().length ? [{ role: 'assistant' as const, content: `SETTLED — user already chose: ${settledFacts().join(', ')} (do not re-ask)` }] : []),
                 { role: 'user' as const, content: `My video idea: ${idea}` }
@@ -359,6 +363,9 @@ export function InlineConsultant({ context, initialMessage, className, idea, onG
         body: JSON.stringify({ 
           request: `${userMessage}${settledBlock()}`,
           brandId: brandId || undefined,
+          // WHICH CHAT THIS IS (owner, Dec 2) — see the note on the idea send
+          // above: the editor's consultant may only ask about renderable picks.
+          context,
           conversationHistory: [
             ...(settledFacts().length ? [{ role: 'assistant' as const, content: `SETTLED — user already chose: ${settledFacts().join(', ')} (do not re-ask)` }] : []),
             ...conversationHistory
