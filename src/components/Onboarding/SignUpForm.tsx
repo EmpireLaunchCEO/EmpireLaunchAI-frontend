@@ -82,8 +82,8 @@ export const SignUpForm = ({ onSuccess, initialMode = 'signup', referralCode }: 
   };
 
   return (
-    <div className="space-y-8">
-      <div className="text-center space-y-4">
+    <div className="space-y-5">
+      <div className="text-center space-y-2">
         <BrandedGlobe size="2xl" className="mx-auto" />
         <h2 className="text-2xl md:text-3xl font-black text-theme-gradient tracking-tight uppercase italic">
           {isLogin ? 'Neural Access.' : 'Neural Identity.'}
@@ -96,8 +96,8 @@ export const SignUpForm = ({ onSuccess, initialMode = 'signup', referralCode }: 
         </p>
       </div>
 
-      <form onSubmit={handleSubmit} className="space-y-4">
-        <div className="space-y-2">
+      <form onSubmit={handleSubmit} className="space-y-2">
+        <div className="space-y-1">
           <label className="text-[10px] font-black uppercase tracking-widest text-slate-500 flex items-center gap-2 px-1">
             <Mail className="w-3 h-3 text-primary" />
             Full Name
@@ -108,7 +108,7 @@ export const SignUpForm = ({ onSuccess, initialMode = 'signup', referralCode }: 
               value={clientName}
               onChange={(e) => setClientName(e.target.value)}
               placeholder="FIRST LAST"
-              className="w-full bg-slate-900 border border-slate-800 rounded-2xl py-4 px-5 text-sm font-bold placeholder:text-slate-700 focus:border-primary/60 transition-all outline-none text-white shadow-inner"
+              className="w-full bg-slate-900 border border-slate-800 rounded-2xl py-3 px-5 text-sm font-bold placeholder:text-slate-700 focus:border-primary/60 transition-all outline-none text-white shadow-inner"
             />
           </div>
           {!isLogin && clientName.trim().length > 0 && clientName.trim().split(/\s+/).length < 2 && (
@@ -116,7 +116,7 @@ export const SignUpForm = ({ onSuccess, initialMode = 'signup', referralCode }: 
           )}
         </div>
 
-        <div className="space-y-2">
+        <div className="space-y-1">
           <label className="text-[10px] font-black uppercase tracking-widest text-slate-500 flex items-center gap-2 px-1">
             Referred By (Salesperson First Name, Optional)
           </label>
@@ -126,12 +126,12 @@ export const SignUpForm = ({ onSuccess, initialMode = 'signup', referralCode }: 
               value={referral}
               onChange={(e) => setReferral(e.target.value)}
               placeholder="SALESPERSON FIRST NAME (OPTIONAL)"
-              className="w-full bg-slate-900 border border-slate-800 rounded-2xl py-4 px-5 text-sm font-bold placeholder:text-slate-700 focus:border-primary/60 transition-all outline-none text-white shadow-inner"
+              className="w-full bg-slate-900 border border-slate-800 rounded-2xl py-3 px-5 text-sm font-bold placeholder:text-slate-700 focus:border-primary/60 transition-all outline-none text-white shadow-inner"
             />
           </div>
         </div>
 
-        <div className="space-y-2">
+        <div className="space-y-1">
           <label className="text-[10px] font-black uppercase tracking-widest text-slate-500 flex items-center gap-2 px-1">
             <Mail className="w-3 h-3 text-primary" />
             Email Address
@@ -143,12 +143,12 @@ export const SignUpForm = ({ onSuccess, initialMode = 'signup', referralCode }: 
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder="YOUR@IDENTITY.COM"
-              className="w-full bg-slate-900 border border-slate-800 rounded-2xl py-4 px-5 text-sm font-bold placeholder:text-slate-700 focus:border-primary/60 transition-all outline-none text-white shadow-inner"
+              className="w-full bg-slate-900 border border-slate-800 rounded-2xl py-3 px-5 text-sm font-bold placeholder:text-slate-700 focus:border-primary/60 transition-all outline-none text-white shadow-inner"
             />
           </div>
         </div>
 
-        <div className="space-y-2">
+        <div className="space-y-1">
           <label className="text-[10px] font-black uppercase tracking-widest text-slate-500 flex items-center gap-2 px-1">
             <Lock className="w-3 h-3 text-primary" />
             Secure Access Key
@@ -160,7 +160,7 @@ export const SignUpForm = ({ onSuccess, initialMode = 'signup', referralCode }: 
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="••••••••••••"
-              className="w-full bg-slate-900 border border-slate-800 rounded-2xl py-4 px-5 pr-12 text-sm font-bold placeholder:text-slate-700 focus:border-primary/60 transition-all outline-none text-white shadow-inner"
+              className="w-full bg-slate-900 border border-slate-800 rounded-2xl py-3 px-5 pr-12 text-sm font-bold placeholder:text-slate-700 focus:border-primary/60 transition-all outline-none text-white shadow-inner"
             />
             <button
               type="button"
@@ -183,7 +183,7 @@ export const SignUpForm = ({ onSuccess, initialMode = 'signup', referralCode }: 
           <button
             type="submit"
             disabled={isLoading || (!isLogin && clientName.trim().split(/\s+/).length < 2)}
-            className="w-full bg-theme-gradient text-slate-900 py-5 rounded-2xl font-black text-sm uppercase tracking-[0.1em] hover:bg-white transition-all shadow-xl flex items-center justify-center gap-2 group border-none disabled:opacity-50"
+            className="w-full bg-theme-gradient text-slate-900 py-4 rounded-2xl font-black text-sm uppercase tracking-[0.1em] hover:bg-white transition-all shadow-xl flex items-center justify-center gap-2 group border-none disabled:opacity-50"
           >
             {isLoading ? (
               <>
