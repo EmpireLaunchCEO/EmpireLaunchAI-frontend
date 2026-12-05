@@ -67,6 +67,16 @@ const FACELESS_LAUNCH_CONFIRMATION_KEY = 'faceless_launch_confirmation';
 // never a measurement — "may take up to 10 minutes".
 const FACELESS_LAUNCH_CONFIRMATION_TEXT = 'Generating video, may take up to 10 minutes — check Operations!';
 
+// A FAILED RENDER'S NOTICE MUST SURVIVE (owner, Dec 5): the server's plain-
+// language reason for a failed render appeared in the box and was gone before
+// she could copy it. The notice now stays on the Studio until SHE dismisses it —
+// the server's own words, unchanged, selectable, with a Copy button — and only
+// her X (or a launch that succeeds, where a failure line would contradict the
+// screen) clears it. The entry is written per account and per project so a
+// refresh brings back the same project's explanation instead of losing it.
+const FACELESS_FAILURE_NOTICE_KEY = 'faceless_failure_notice';
+type SavedFailureNotice = { userId?: string; projectId?: string; message: string; at?: number };
+
 const currentUserId = (): string =>
   (typeof window !== 'undefined' && (localStorage.getItem('empire_userId') || localStorage.getItem('empireUserId'))) || '';
 
@@ -771,8 +781,14 @@ export default function StudioPage() {
   const [facelessSubmitted, setFacelessSubmitted] = useState(false);
   // The server's own reason a Faceless launch failed. Owner (Nov 12): a launch
   // that failed only wrote to the console, so nobody could tell WHY it failed.
-  // It is shown in the box, in the server's words.
+  // It is shown in the box, in the server's words — and (owner, Dec 5) it STAYS
+  // there, selectable and copyable, until she dismisses it, across a refresh.
   const [facelessLaunchError, setFacelessLaunchError] = useState<string | null>(null);
+  // Which project the notice belongs to (the server's projectId when it sends
+  // one) so the saved explanation is restored for THAT project, not another.
+  const [facelessFailureProjectId, setFacelessFailureProjectId] = useState<string>('');
+  const [failureNoticeCopied, setFailureNoticeCopied] = useState(false);
+  const failureProjectIdRef = useRef<string>('');
   // A REFUSED launch is a QUESTION in the chat, not a dead-end red line (owner,
   // 23 Nov: repair before refusal — "shouldn't the AI be smart enough to know
   // what it needs so the video doesn't fail?"). A 422 pre-flight refusal carries
@@ -813,6 +829,25 @@ export default function StudioPage() {
       setFacelessSubmitted(true);
     } catch {
       // No confirmation to restore.
+    }
+  }, []);
+
+  // Restore a failed render's notice after a refresh (owner, Dec 5) — the same
+  // explanation, in the server's words, for the same account. A corrupt or
+  // empty entry simply means no notice; it never crashes the page.
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(FACELESS_FAILURE_NOTICE_KEY);
+      if (!raw) return;
+      const saved = JSON.parse(raw) as SavedFailureNotice | null;
+      const message = String(saved?.message || '').trim();
+      if (!message) return;
+      const userId = currentUserId();
+      if (saved?.userId && userId && saved.userId !== userId) return;
+      setFacelessLaunchError(message);
+      setFacelessFailureProjectId(String(saved?.projectId || ''));
+    } catch {
+      // No notice to restore.
     }
   }, []);
   // Owner (Oct 26): the OK-confirmation popup between chat and launch is
@@ -928,8 +963,10 @@ export default function StudioPage() {
     if (!ideaToUse || isSubmittingFaceless) return;
     setIsSubmittingFaceless(true);
     setFacelessLocked(true);
-    // A fresh launch replaces whatever the last one said.
-    setFacelessLaunchError(null);
+    // A fresh launch does NOT wipe the last failure's notice (owner, Dec 5): she
+    // may still be reading it. It is replaced if this launch fails too, and
+    // cleared only when this launch succeeds.
+    failureProjectIdRef.current = '';
     try {
       const userId = localStorage.getItem('empire_userId');
       const res = await fetch(`${API_URL}/api/approval/create`, {
@@ -1011,6 +1048,11 @@ export default function StudioPage() {
           try { localStorage.removeItem(FACELESS_LAUNCH_CONFIRMATION_KEY); } catch {}
           return;
         }
+        // The server names the project it refused to render; keep it so the
+        // notice is restored for that project after a refresh.
+        failureProjectIdRef.current = String(
+          body?.projectId || body?.data?.projectId || body?.approvalId || body?.id || ''
+        );
         let detail = '';
         if (typeof body === 'string') detail = body;
         else if (body) detail = body.error || body.message || body.detail || '';
@@ -1022,6 +1064,9 @@ export default function StudioPage() {
       const data = await res.json();
       console.log('Faceless approval created:', data);
       setIsSubmittingFaceless(false);
+      // A video IS generating now, so the last failure's notice no longer
+      // describes what is on screen — clear it and its saved copy.
+      clearSavedFailureNotice();
       // Owner (Nov 12): the green confirmation stays up — it survives a refresh
       // and typing a new message, and only the X (or the next successful
       // launch) clears it. No timer takes it down.
@@ -1043,7 +1088,10 @@ export default function StudioPage() {
       setFacelessSubmitted(false);
       try { localStorage.removeItem(FACELESS_LAUNCH_CONFIRMATION_KEY); } catch {}
       const message = error instanceof Error ? error.message : String(error || '');
-      setFacelessLaunchError(message.trim() || 'Launch failed — the server did not say why.');
+      rememberFailureNotice(
+        message.trim() || 'Launch failed — the server did not say why.',
+        failureProjectIdRef.current
+      );
     }
   };
 
@@ -1052,6 +1100,59 @@ export default function StudioPage() {
   const dismissFacelessConfirmation = () => {
     setFacelessSubmitted(false);
     try { localStorage.removeItem(FACELESS_LAUNCH_CONFIRMATION_KEY); } catch {}
+  };
+
+  // Show the server's reason AND write it down (owner, Dec 5). The message is
+  // stored exactly as the server sent it — never re-worded, never truncated.
+  const rememberFailureNotice = (message: string, projectId?: string) => {
+    setFacelessLaunchError(message);
+    setFacelessFailureProjectId(projectId || '');
+    setFailureNoticeCopied(false);
+    try {
+      const entry: SavedFailureNotice = {
+        userId: currentUserId(),
+        projectId: projectId || '',
+        message,
+        at: Date.now(),
+      };
+      localStorage.setItem(FACELESS_FAILURE_NOTICE_KEY, JSON.stringify(entry));
+    } catch {
+      // A browser that refuses localStorage still shows the notice this session.
+    }
+  };
+
+  // Only her X (or a launch that succeeds) removes it.
+  const clearSavedFailureNotice = () => {
+    setFacelessLaunchError(null);
+    setFacelessFailureProjectId('');
+    setFailureNoticeCopied(false);
+    try { localStorage.removeItem(FACELESS_FAILURE_NOTICE_KEY); } catch {}
+  };
+
+  const copyFacelessFailureNotice = async () => {
+    const text = facelessLaunchError;
+    if (!text) return;
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(text);
+      } else {
+        // No async clipboard in this browser: select the text and copy it the
+        // old way, so the button still works. The words are selectable anyway.
+        const area = document.createElement('textarea');
+        area.value = text;
+        area.style.position = 'fixed';
+        area.style.opacity = '0';
+        document.body.appendChild(area);
+        area.select();
+        document.execCommand('copy');
+        document.body.removeChild(area);
+      }
+      setFailureNoticeCopied(true);
+      window.setTimeout(() => setFailureNoticeCopied(false), 2000);
+    } catch {
+      // Clipboard refused — the notice is still selectable, so she can copy it.
+      setFailureNoticeCopied(false);
+    }
   };
 
   // Relay the FULL consultant conversation (so the Scene-Based payload can send
@@ -1511,19 +1612,39 @@ export default function StudioPage() {
                   </motion.div>
                 )}
 
-                {/* A failed launch says WHY (owner, Nov 12) — the server's own
-                    message, in the box, instead of only the browser console. */}
+                {/* A failed launch says WHY, and KEEPS saying it (owner, Nov 12 +
+                    Dec 5) — the server's own words, in the box, instead of only the
+                    browser console. The notice stays until she dismisses it, the
+                    text is selectable, and Copy puts it on her clipboard verbatim.
+                    It is restored from storage after a refresh, for this project. */}
                 {facelessLaunchError && (
-                  <motion.div initial={{ opacity: 0, y: -5 }} animate={{ opacity: 1, y: 0 }} className="flex items-start gap-2 px-3 py-2 rounded-xl bg-red-500/10 border border-red-500/20">
-                    <span className="text-[9px] font-bold text-red-400 leading-relaxed break-words">{facelessLaunchError}</span>
-                    <button
-                      type="button"
-                      onClick={() => setFacelessLaunchError(null)}
-                      aria-label="Dismiss launch error"
-                      className="ml-auto shrink-0 p-0.5 rounded-md text-red-400/80 hover:text-red-300 hover:bg-red-500/10 transition-colors"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
+                  <motion.div
+                    initial={{ opacity: 0, y: -5 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    data-failure-project={facelessFailureProjectId || undefined}
+                    className="flex flex-col gap-2 px-3 py-2.5 rounded-xl bg-red-500/10 border border-red-500/20"
+                  >
+                    <p className="select-text whitespace-pre-wrap text-[11px] font-bold text-red-400 leading-relaxed break-words">
+                      {facelessLaunchError}
+                    </p>
+                    <div className="flex items-center justify-end gap-1">
+                      <button
+                        type="button"
+                        onClick={copyFacelessFailureNotice}
+                        aria-label="Copy this message"
+                        className="shrink-0 px-2 py-1 rounded-md border border-red-500/30 text-[9px] font-black uppercase tracking-widest text-red-300 hover:text-red-200 hover:bg-red-500/10 transition-colors"
+                      >
+                        {failureNoticeCopied ? 'Copied' : 'Copy'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={clearSavedFailureNotice}
+                        aria-label="Dismiss launch error"
+                        className="shrink-0 p-1 rounded-md text-red-400/80 hover:text-red-300 hover:bg-red-500/10 transition-colors"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
                   </motion.div>
                 )}
 
