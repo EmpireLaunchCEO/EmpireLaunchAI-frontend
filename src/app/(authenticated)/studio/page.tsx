@@ -27,6 +27,8 @@ import { DNAVaultCounter } from '@/components/Dashboard/DNAVaultCounter';
 import { FeedbackBox } from '@/components/Dashboard/FeedbackChannel';
 import { FileUploadDropZone, UploadState } from '@/components/Dashboard/FileUploadDropZone';
 import { InlineConsultant } from '@/components/Studio/InlineConsultant';
+import { PlanInactiveNotice } from '@/components/Studio/PlanInactiveNotice';
+import { planBlockFromAccessPlan, readPlanBlock, type PlanBlock } from '@/lib/planGate';
 import { VideoProjectProgress } from '@/components/Studio/VideoProjectProgress';
 import { PullToRefresh } from '@/components/Dashboard/PullToRefresh';
 import { BrandedGlobe } from '@/components/BrandedGlobe';
@@ -218,6 +220,42 @@ export default function StudioPage() {
   const [facelessDuration, setFacelessDuration] = useState<number>(15);
   const [facelessUpload, setFacelessUpload] = useState<UploadState>({ file: null, preview: null, status: 'idle', progress: 0 });
   const [sceneUpload, setSceneUpload] = useState<UploadState>({ file: null, preview: null, status: 'idle', progress: 0 });
+
+  // ── THE PLAN GATE (owner, Dec 5: no payment, no Studio) ────────────────
+  // Asked once on entry, so the client reads the one plain line BEFORE filling
+  // in a brief that would be refused. The same answer is enforced server-side
+  // by `requireActivePlan` on /api/studio — this is a courtesy to the UI, never
+  // the gate itself. Nothing is shown for an unverified account (a Stripe
+  // outage is not the client's problem) and nothing is shown without a real
+  // link to send them to. See src/lib/planGate.ts.
+  const [planBlock, setPlanBlock] = useState<PlanBlock | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch(`${API_URL}/api/access/plan`, {
+          headers: { Authorization: getAuthHeader() },
+          cache: 'no-store'
+        });
+        if (!res.ok) return; // no answer is not a "no"
+        const data = await res.json();
+        if (!cancelled) setPlanBlock(planBlockFromAccessPlan(data));
+      } catch {
+        // Offline is not a refusal — the studio call itself still answers 402.
+      }
+    })();
+    return () => { cancelled = true; };
+  }, []);
+
+  // A 402 from any studio call says the same thing as the entry answer: the one
+  // line and the payment button, never a generic "something went wrong".
+  const guardPlanRefusal = async (res: Response): Promise<boolean> => {
+    const block = await readPlanBlock(res);
+    if (!block) return false;
+    setPlanBlock(block);
+    return true;
+  };
 
   // THE VOICE PICKER (owner, 23 Nov): gender → tone → the voice you can HEAR.
   // The list is the backend's own catalogue (GET /api/voices), never a copy in
@@ -862,6 +900,7 @@ export default function StudioPage() {
           actionHint: 'Press Launch Project to generate your video'
         })
       });
+      if (await guardPlanRefusal(res)) return;
       if (res.ok) {
         const data = await res.json();
         const pid = data.projectId || data.id;
@@ -925,6 +964,10 @@ export default function StudioPage() {
           sourceImages: facelessUpload.metadata?.photoUrl ? [facelessUpload.metadata.photoUrl] : []
         })
       });
+      if (await guardPlanRefusal(res)) {
+        setFacelessLocked(false);
+        return;
+      }
       if (!res.ok) {
         // SHOW THE SERVER'S OWN REASON (owner, Nov 12): a failed launch used to
         // write only to the console, which is why nobody could tell why a real
@@ -1057,6 +1100,11 @@ export default function StudioPage() {
           sourceImages: designUpload.metadata?.photoUrl ? [designUpload.metadata.photoUrl] : []
         })
       });
+      if (await guardPlanRefusal(res)) {
+        setDesignLocked(false);
+        setIsSubmittingIdea(false);
+        return;
+      }
       if (!res.ok) throw new Error('Approval creation failed');
       const data = await res.json();
       console.log('Design approval created:', data);
@@ -1114,6 +1162,9 @@ export default function StudioPage() {
                   no icon, no dismiss. Width is capped so it does not stretch
                   across the viewport, and it sits outside the Scene box so the
                   box itself never shifts or resizes. Do NOT reword or "improve". */}
+              {/* One line + one button, only when the plan is answered "no". */}
+              <PlanInactiveNotice block={planBlock} />
+
               <p className="max-w-2xl text-xs md:text-sm leading-relaxed text-foreground/60">
                 We aim to make all AI-generated content match the request as closely as possible. AI output is variable, and we can not guarantee every video to be perfect.
               </p>
