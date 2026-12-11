@@ -497,7 +497,10 @@ export function InlineConsultant({ context, initialMessage, className, idea, onG
                 {msg.role === 'user' ? <User className="w-2 h-2 text-white" /> : <Bot className="w-2 h-2 text-slate-400" />}
               </div>
               <div className={cn(
-                "px-2.5 py-2 rounded-xl text-xs leading-relaxed max-w-[85%]",
+                // A server turn that carries a script (the plan she approves) is
+                // line-per-line: without this every spoken line runs together
+                // into one paragraph and the script cannot be read.
+                "px-2.5 py-2 rounded-xl text-xs leading-relaxed max-w-[85%] whitespace-pre-wrap",
                 msg.role === 'user' 
                   ? "bg-white text-slate-950 rounded-tr-none font-medium" 
                   : "bg-theme-surface border border-theme text-slate-300 rounded-tl-none italic"

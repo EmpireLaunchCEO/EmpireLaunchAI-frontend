@@ -80,6 +80,70 @@ type SavedFailureNotice = { userId?: string; projectId?: string; message: string
 const currentUserId = (): string =>
   (typeof window !== 'undefined' && (localStorage.getItem('empire_userId') || localStorage.getItem('empireUserId'))) || '';
 
+// --- THE WORDS BEFORE THE VIDEO (owner, Dec 11 - SCRIPT-BEFORE-RENDER.md) ---
+// Launch Project no longer renders. It asks for the PLAN (`planOnly:true`), which
+// costs nothing and buys no media, and the server answers with the LITERAL lines
+// the video will speak. Only the approval button starts a render, and it renders
+// THAT stored plan (`/api/studio/video-project/:id/render`) - never a re-plan.
+// Every string below comes off the wire; the browser rewords none of it, so the
+// preview cannot describe a different video from the one that would be made.
+type VideoPlanPreview = {
+  projectId: string;
+  chatMessage: string;
+  spokenLines: Array<{ scene: number; line?: string | null; duration?: number }>;
+  dropped: string[];
+  endFlash: { text?: string } | null;
+};
+
+/** The server's plan/approval refusals, as sentences. A code is a thing we read,
+ *  not a thing she reads: PLAN_CHANGED and PLAN_NOT_APPROVED always land as words. */
+const PLAN_ERROR_MESSAGES: Record<string, string> = {
+  PLAN_CHANGED:
+    'The script changed after you approved it, so I stopped instead of making a different video. Nothing was made - press Launch Project and check the new lines first.',
+  PLAN_NOT_APPROVED:
+    'There is no approved script on this video yet, so nothing was made. Press Launch Project and I will show you the exact lines first.',
+  PROJECT_NOT_FOUND: 'I could not find that video any more, so nothing was made. Press Launch Project to build a new plan.',
+  SCRIPT_CONFLICT:
+    'Your brief and your chat ask for different words, so I stopped instead of guessing which one you meant. Tell me which script is the real one.',
+  COMPONENTS_NOT_PLACED:
+    'Something you asked for could not fit into any scene, so nothing was made. Tell me what matters most and I will plan it again.',
+};
+
+const looksLikeServerCode = (s: string): boolean => /^[A-Z0-9]+(_[A-Z0-9]+)+$/.test(s.trim());
+
+/** A refusal as a sentence she can read: the server's own client message first
+ *  (it is already plain words), then our sentence for its code, then a last
+ *  resort. A raw code never reaches the screen as a code. */
+function readablePlanError(body: any, fallback: string): string {
+  const code = typeof body?.code === 'string' ? body.code.trim() : '';
+  const said = [body?.error, body?.message, body?.detail].find(
+    (v: any) => typeof v === 'string' && v.trim() && !looksLikeServerCode(v)
+  ) as string | undefined;
+  if (said) return said.trim();
+  if (code && PLAN_ERROR_MESSAGES[code]) return PLAN_ERROR_MESSAGES[code];
+  return fallback;
+}
+
+/** The plan response, or null when the server did not actually send one. A
+ *  preview with no lines is not a preview - it is a video nobody checked. */
+function toVideoPlanPreview(data: any): VideoPlanPreview | null {
+  const projectId = typeof data?.projectId === 'string' ? data.projectId : '';
+  const chatMessage =
+    typeof data?.chatMessage === 'string' && data.chatMessage.trim()
+      ? data.chatMessage
+      : typeof data?.preview?.chatMessage === 'string'
+      ? data.preview.chatMessage
+      : '';
+  if (!projectId || !chatMessage.trim()) return null;
+  return {
+    projectId,
+    chatMessage,
+    spokenLines: Array.isArray(data?.spokenLines) ? data.spokenLines : [],
+    dropped: Array.isArray(data?.dropped) ? data.dropped.filter((d: any) => typeof d === 'string') : [],
+    endFlash: data?.endFlash && typeof data.endFlash === 'object' ? data.endFlash : null,
+  };
+}
+
 // ─── EDIT: the client's caption picks ───────────────────────────────────────
 // Owner (Nov 30): "They should be able to select font style, color, and size".
 // Owner (Dec 1): captions are OPT-IN — "adding captions if wanted" — and asked
@@ -795,10 +859,15 @@ export default function StudioPage() {
   // `chat` (VideoChatTurn[]: role/content/kind/options); those turns are shown
   // inside the faceless consultant chat, her earlier turns stay, and her reply
   // is the answer the next launch attaches to that refused attempt.
-  const [facelessRefusalTurns, setFacelessRefusalTurns] = useState<{
+  const [facelessInjectedTurns, setFacelessInjectedTurns] = useState<{
     token: string;
     turns: Array<{ role: 'user' | 'assistant'; content: string; options?: string[] }>;
   } | null>(null);
+  // THE PLAN SHE APPROVES (owner, Dec 11): the server's own preview of a draft
+  // project, held here until she presses the one button that renders it. Null
+  // means there is nothing to render — no video can start from this box.
+  const [facelessPlan, setFacelessPlan] = useState<VideoPlanPreview | null>(null);
+  const [isRenderingFacelessPlan, setIsRenderingFacelessPlan] = useState(false);
   // Post-submit lock: once a Faceless concept is submitted, the consultant
   // must NOT invite "refine here" again (owner: each refinement is a fresh
   // paid AI generation — no wire to spend more mid-flight). The lock holds
@@ -958,6 +1027,12 @@ export default function StudioPage() {
     }
   };
 
+  // ── PHASE 1: THE PLAN (owner, Dec 11 — SCRIPT-BEFORE-RENDER.md) ──────────
+  // Launch Project asks for the plan and NOTHING ELSE. `planOnly:true` builds and
+  // stores the script on a draft project: no image call, no voice call, no Veo, no
+  // quota — a plan costs the client nothing. The exact lines the server sends go
+  // into the chat she is already using, verbatim, and the only control that can
+  // start a render is the "Looks right, make my video" button under them.
   const handleFacelessSubmit = async (finalIdea?: string) => {
     const ideaToUse = (finalIdea && finalIdea.trim()) || facelessRefinedIdea.trim();
     if (!ideaToUse || isSubmittingFaceless) return;
@@ -965,11 +1040,13 @@ export default function StudioPage() {
     setFacelessLocked(true);
     // A fresh launch does NOT wipe the last failure's notice (owner, Dec 5): she
     // may still be reading it. It is replaced if this launch fails too, and
-    // cleared only when this launch succeeds.
+    // cleared only when this launch succeeds. The lines she was looking at,
+    // though, belong to the previous brief and stop being renderable.
     failureProjectIdRef.current = '';
+    setFacelessPlan(null);
     try {
       const userId = localStorage.getItem('empire_userId');
-      const res = await fetch(`${API_URL}/api/approval/create`, {
+      const res = await fetch(`${API_URL}/api/studio/video-project`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -977,28 +1054,23 @@ export default function StudioPage() {
           'x-user-id': userId || ''
         },
         body: JSON.stringify({
-          type: 'faceless',
-          description: ideaToUse,
-          payload: {
-            category: 'faceless-video',
-            isCatalyst: isCatalyst,
-            mood: facelessMood,
-            duration: facelessDuration
-          },
+          title: ideaToUse.slice(0, 80),
+          idea: ideaToUse,
+          duration: facelessDuration,
           voice: facelessVoice === 'auto' ? undefined : facelessVoice,
           tone: facelessTone === 'auto' ? undefined : facelessTone,
-          // The voice she PICKED (owner, 23 Nov): 'auto' stays absent so the
-          // gender+tone behaviour is unchanged; a real voice is the character in
-          // the finished video, and the route 400s an id it cannot speak.
+          // The voice she PICKED reaches the plan, so the lines are the ones that
+          // voice will speak; 'auto' stays absent (unchanged gender+tone default).
           voiceId: facelessVoiceId === 'auto' ? undefined : facelessVoiceId,
           mood: facelessMood,
-          duration: facelessDuration,
-          // Owner (Oct 19 + Oct 26): relay the FULL consultant conversation so
-          // the faceless pipeline plans from every user turn — never just the
-          // first message or the refined summary alone.
+          sourceImages: facelessUpload.metadata?.photoUrl ? [facelessUpload.metadata.photoUrl] : [],
+          // Owner (Oct 19 + Oct 26): relay the FULL consultant conversation so the
+          // planner reads every user turn, plus every component she relayed.
           conversation: facelessRelayedConversation,
           components: facelessRelayedComponents,
-          sourceImages: facelessUpload.metadata?.photoUrl ? [facelessUpload.metadata.photoUrl] : []
+          actionHint: 'Press Launch Project to see your exact lines',
+          // THE WHOLE POINT: plan the video, do not make it.
+          planOnly: true
         })
       });
       if (await guardPlanRefusal(res)) {
@@ -1008,8 +1080,8 @@ export default function StudioPage() {
       if (!res.ok) {
         // SHOW THE SERVER'S OWN REASON (owner, Nov 12): a failed launch used to
         // write only to the console, which is why nobody could tell why a real
-        // launch failed. The response body carries the server's message; the
-        // status line is the fallback when the body is not JSON.
+        // launch failed. A raw code (PLAN_CHANGED / PLAN_NOT_APPROVED) is turned
+        // into a sentence before it reaches her.
         const raw = await res.text().catch(() => '');
         let body: any = null;
         try {
@@ -1025,8 +1097,6 @@ export default function StudioPage() {
             ? ((Array.isArray(body?.chat) ? body.chat : body.data.chat) as any[])
                 .filter(t => t && typeof t.content === 'string' && t.content.trim())
                 .map(t => ({
-                  // A turn the server marked as her answer is HER turn; every
-                  // other refusal turn (the question) is the assistant's.
                   role: (t.role === 'user' || t.kind === 'client-answer' ? 'user' : 'assistant') as 'user' | 'assistant',
                   content: String(t.content).trim(),
                   ...(Array.isArray(t.options) && t.options.length
@@ -1039,7 +1109,7 @@ export default function StudioPage() {
                 }))
             : [];
         if (refusalTurns.length > 0) {
-          setFacelessRefusalTurns({ token: `refusal-${Date.now()}`, turns: refusalTurns });
+          setFacelessInjectedTurns({ token: `refusal-${Date.now()}`, turns: refusalTurns });
           setIsSubmittingFaceless(false);
           // Nothing is generating, so the chat stays usable and the Launch
           // button stays available for the corrected launch.
@@ -1048,28 +1118,99 @@ export default function StudioPage() {
           try { localStorage.removeItem(FACELESS_LAUNCH_CONFIRMATION_KEY); } catch {}
           return;
         }
-        // The server names the project it refused to render; keep it so the
-        // notice is restored for that project after a refresh.
+        // The server names the project it refused to plan; keep it so the
+        // notice is restored for that project after a refresh (#124).
         failureProjectIdRef.current = String(
           body?.projectId || body?.data?.projectId || body?.approvalId || body?.id || ''
         );
-        let detail = '';
-        if (typeof body === 'string') detail = body;
-        else if (body) detail = body.error || body.message || body.detail || '';
-        if (!detail) detail = raw;
         throw new Error(
-          String(detail || '').trim() || `Launch failed — the server answered ${res.status} ${res.statusText || ''}`.trim()
+          readablePlanError(body, `Nothing was made — the server answered ${res.status} ${res.statusText || ''}`.trim())
         );
       }
       const data = await res.json();
-      console.log('Faceless approval created:', data);
+      const preview = toVideoPlanPreview(data);
+      if (!preview) {
+        // A plan with no lines is not a plan: say so instead of showing an empty
+        // script and letting a render start from nothing.
+        throw new Error('The plan came back without any lines, so nothing was made. Press Launch Project to plan again.');
+      }
       setIsSubmittingFaceless(false);
+      // The plan is the new attempt, so a notice about an older failure no longer
+      // describes what is on screen.
+      clearSavedFailureNotice();
+      setFacelessPlan(preview);
+      // THE EXACT WORDS, IN THE CHAT (owner, Dec 11): the server's own message,
+      // character for character — every spoken line, the lines that did not fit
+      // named, and the end card. Nothing is summarised and nothing is reworded.
+      setFacelessInjectedTurns({
+        token: `plan-${preview.projectId}`,
+        turns: [{ role: 'assistant', content: preview.chatMessage }]
+      });
+    } catch (error) {
+      console.error('Faceless plan error:', error);
+      setIsSubmittingFaceless(false);
+      // Submission failed — nothing is generating, so the user may retry and
+      // the consultant returns to its normal (pre-submit) guidance state.
+      setFacelessLocked(false);
+      setFacelessSubmitted(false);
+      try { localStorage.removeItem(FACELESS_LAUNCH_CONFIRMATION_KEY); } catch {}
+      const message = error instanceof Error ? error.message : String(error || '');
+      rememberFailureNotice(
+        message.trim() || 'Nothing was made — the server did not say why.',
+        failureProjectIdRef.current
+      );
+    }
+  };
+
+  // ── PHASE 2: THE RENDER (owner, Dec 11) ──────────────────────────────────
+  // The one control that can start a video. It renders the plan the server
+  // stored for this project id; the planner is never called again here, and if
+  // the stored script would say anything different the server refuses with
+  // PLAN_CHANGED and nothing is made.
+  const handleMakeFacelessVideo = async () => {
+    const plan = facelessPlan;
+    if (!plan || isRenderingFacelessPlan) return;
+    setIsRenderingFacelessPlan(true);
+    setFacelessLaunchError(null);
+    try {
+      const userId = localStorage.getItem('empire_userId') || localStorage.getItem('empireUserId') || '';
+      const res = await fetch(
+        `${API_URL}/api/studio/video-project/${encodeURIComponent(plan.projectId)}/render`,
+        {
+          method: 'POST',
+          headers: {
+            'Authorization': getAuthHeader(),
+            'x-user-id': userId
+          }
+        }
+      );
+      if (await guardPlanRefusal(res)) return;
+      if (!res.ok) {
+        const raw = await res.text().catch(() => '');
+        let body: any = null;
+        try {
+          body = raw ? JSON.parse(raw) : null;
+        } catch {
+          body = null;
+        }
+        const code = typeof body?.code === 'string' ? body.code : '';
+        // The lines on screen are not what this video would say any more, so the
+        // stale plan stops being renderable and she plans again.
+        if (code === 'PLAN_CHANGED' || code === 'PLAN_NOT_APPROVED' || code === 'PROJECT_NOT_FOUND') {
+          setFacelessPlan(null);
+        }
+        throw new Error(readablePlanError(body, 'The video did not start — the server did not say why.'));
+      }
+      const data = await res.json().catch(() => ({}));
+      const pid = typeof data?.projectId === 'string' && data.projectId ? data.projectId : plan.projectId;
+      setActiveProjectId(pid);
+      setFacelessPlan(null);
       // A video IS generating now, so the last failure's notice no longer
       // describes what is on screen — clear it and its saved copy.
       clearSavedFailureNotice();
       // Owner (Nov 12): the green confirmation stays up — it survives a refresh
-      // and typing a new message, and only the X (or the next successful
-      // launch) clears it. No timer takes it down.
+      // and typing a new message, and only the X (or the next successful launch)
+      // clears it. No timer takes it down.
       setFacelessSubmitted(true);
       try {
         localStorage.setItem(
@@ -1079,19 +1220,21 @@ export default function StudioPage() {
       } catch {
         // A browser that refuses localStorage still shows the line this session.
       }
+      // Persist fast-path entry so Operations can show it while rendering.
+      try {
+        const completed = JSON.parse(localStorage.getItem('empire_completed_projects') || '[]');
+        completed.push({ id: pid, url: '', ts: Date.now(), status: 'processing' });
+        localStorage.setItem('empire_completed_projects', JSON.stringify(completed.slice(-10)));
+      } catch {}
     } catch (error) {
-      console.error('Faceless approval error:', error);
-      setIsSubmittingFaceless(false);
-      // Submission failed — nothing is generating, so the user may retry and
-      // the consultant returns to its normal (pre-submit) guidance state.
-      setFacelessLocked(false);
-      setFacelessSubmitted(false);
-      try { localStorage.removeItem(FACELESS_LAUNCH_CONFIRMATION_KEY); } catch {}
+      console.error('Faceless render error:', error);
       const message = error instanceof Error ? error.message : String(error || '');
       rememberFailureNotice(
-        message.trim() || 'Launch failed — the server did not say why.',
-        failureProjectIdRef.current
+        message.trim() || 'The video did not start — the server did not say why.',
+        plan.projectId
       );
+    } finally {
+      setIsRenderingFacelessPlan(false);
     }
   };
 
@@ -1167,6 +1310,9 @@ export default function StudioPage() {
     const userMsgCount = messages.filter(m => m.role === 'user').length;
     if (facelessLocked && userMsgCount > facelessUserMsgCountRef.current) {
       setFacelessLocked(false);
+      // A new message is a NEW request: the lines she was looking at were planned
+      // for the old brief, so they stop being renderable.
+      setFacelessPlan(null);
     }
     facelessUserMsgCountRef.current = userMsgCount;
   };
@@ -1591,11 +1737,38 @@ export default function StudioPage() {
                   onRelayedComponents={setFacelessRelayedComponents}
                   suppressWand
                   submitted={facelessLocked}
-                  injectedTurns={facelessRefusalTurns}
-                  actionHint="Press Launch Project to generate your video"
+                  injectedTurns={facelessInjectedTurns}
+                  actionHint="Press Launch Project to see your exact lines before anything is made"
                   settledSettings={{ duration: String(facelessDuration), voice: facelessVoice, tone: facelessTone }}
                   empireContext={{ niche: userNiche || empireData?.niche, angle: empireData?.angle, targetCustomers: empireData?.targetCustomers, businessGoals: empireData?.businessGoals }}
                 />
+
+                {/* THE WORDS COME FIRST (owner, Dec 11): the plan is in the chat
+                    above, and this is the ONLY control that starts a video. It
+                    renders the plan the server already stored — never a re-plan. */}
+                {facelessPlan && (
+                  <motion.div
+                    initial={{ opacity: 0, y: -5 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    className="space-y-1.5"
+                  >
+                    <button
+                      type="button"
+                      onClick={handleMakeFacelessVideo}
+                      disabled={isRenderingFacelessPlan}
+                      className="w-full px-4 py-2.5 rounded-xl bg-emerald-500 text-slate-950 font-black text-xs uppercase tracking-widest hover:scale-[1.02] active:scale-95 transition-all disabled:opacity-40 disabled:scale-100 disabled:cursor-not-allowed whitespace-nowrap"
+                    >
+                      {isRenderingFacelessPlan ? (
+                        <Loader2 className="w-4 h-4 animate-spin mx-auto" />
+                      ) : (
+                        'Looks right, make my video'
+                      )}
+                    </button>
+                    <p className="text-[9px] font-bold text-muted-foreground text-center leading-relaxed">
+                      Nothing has been made yet. Those are the exact lines your video will say.
+                    </p>
+                  </motion.div>
+                )}
 
                 {facelessSubmitted && (
                   <motion.div initial={{ opacity: 0, y: -5 }} animate={{ opacity: 1, y: 0 }} className="flex items-center gap-2 px-3 py-2 rounded-xl bg-emerald-500/10 border border-emerald-500/20">
