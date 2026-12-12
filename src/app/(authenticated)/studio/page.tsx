@@ -1821,17 +1821,21 @@ export default function StudioPage() {
                   </motion.div>
                 )}
 
-                {/* Launch Project — bottom of the panel, below the chat (submits the
-                GPT-refined idea from the consultant conversation). */}
+                {/* SHOW ME MY SCRIPT — bottom of the panel, below the chat. This button
+                only PLANS (planOnly:true): it asks the server for the exact lines and
+                renders nothing, so it must not be labelled "Launch Project". The green
+                "Looks right, make my video" under the lines is the only control that can
+                start a render. It stays disabled while the plan is building. */}
                 <button
                   onClick={() => handleFacelessSubmit(facelessRefinedIdea.trim())}
                   disabled={!facelessRefinedIdea.trim() || isSubmittingFaceless}
+                  aria-label="Show me my script"
                   className="w-full px-4 py-2.5 rounded-xl bg-primary text-slate-950 font-black text-xs uppercase tracking-widest hover:scale-[1.02] active:scale-95 transition-all disabled:opacity-40 disabled:scale-100 disabled:cursor-not-allowed whitespace-nowrap"
                 >
                   {isSubmittingFaceless ? (
                     <Loader2 className="w-4 h-4 animate-spin mx-auto" />
                   ) : (
-                    'Launch Project'
+                    'Show me my script'
                   )}
                 </button>
               </div>
