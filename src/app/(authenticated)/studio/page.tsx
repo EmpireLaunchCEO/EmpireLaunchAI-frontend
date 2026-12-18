@@ -1069,6 +1069,10 @@ export default function StudioPage() {
           conversation: facelessRelayedConversation,
           components: facelessRelayedComponents,
           actionHint: 'Press Launch Project to see your exact lines',
+          // The Faceless box runs the Faceless engine ('faceless' | 'scene').
+          // Without it the backend defaults to Scene and her words-or-nothing
+          // rules never apply.
+          mode: 'faceless',
           // THE WHOLE POINT: plan the video, do not make it.
           planOnly: true
         })
