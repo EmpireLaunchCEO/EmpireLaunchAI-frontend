@@ -1,6 +1,7 @@
 "use client";
 
 import { getAuthHeader, withToken } from '@/lib/authToken';
+import { isMobileDevice, saveMediaToDevice } from '@/lib/saveMedia';
 import React, { useState, useEffect, useRef } from 'react';
 import {
   Video,
@@ -674,6 +675,16 @@ export function NeuralDispatchCenter() {
                 // directly from R2 server-side, bypassing stale 1hr-presigned
                 // signed URLs and CORS — which previously caused "r2 fetch failed"
                 // when the Download button window.open'd the raw R2 media URL.
+                // On a phone, fetch it with the session header and hand the File
+                // to the native share sheet ("Save Video" → camera roll); a new
+                // tab on an iPhone is a web page, not the camera roll.
+                if (isMobileDevice()) {
+                  void saveMediaToDevice(id, {
+                    title: currentApproval?.payload?.title,
+                    sourceUrl: currentApproval?.payload?.videoUrl,
+                  });
+                  return;
+                }
                 // A download link cannot send a header, so the real session token
                 // rides as ?token= (withToken only ever adds it to our own API URLs).
                 window.open(withToken(`${API_URL}/api/studio/download/${id}`), '_blank');

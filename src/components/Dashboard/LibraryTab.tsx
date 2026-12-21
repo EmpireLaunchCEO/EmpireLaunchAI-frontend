@@ -4,6 +4,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { Video, UserSquare2, Edit3, Palette, Layout, Search, X, ChevronLeft, ChevronRight, ExternalLink, FileText, Image, Film, PenSquare, Download } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { analyticsService } from '@/lib/api-service';
+import { saveMediaToDevice } from '@/lib/saveMedia';
 import { motion, AnimatePresence } from 'framer-motion';
 
 const ITEMS_PER_PAGE = 8;
@@ -88,26 +89,17 @@ export function LibraryTab() {
   };
 
   const handleDownload = async (asset: any) => {
-    const url = asset.masterVideoUrl || asset.fileUrl || asset.masterImageUrl || asset.thumbnailUrl;
-    if (!url) return;
-    try {
-      const response = await fetch(url);
-      const blob = await response.blob();
-      const file = new File([blob], asset.title || 'empirelaunch-asset.mp4', { type: blob.type });
-
-      if (navigator.share && navigator.canShare?.({ files: [file] })) {
-        await navigator.share({ files: [file], title: asset.title || 'EmpireLaunch Asset' });
-      } else {
-        const a = document.createElement('a');
-        a.href = URL.createObjectURL(blob);
-        a.download = asset.title || 'empirelaunch-asset.mp4';
-        a.click();
-        URL.revokeObjectURL(a.href);
-      }
-    } catch (e: any) {
-      console.warn('Download failed:', e.message);
-      window.open(url, '_blank');
+    const sourceUrl = asset.masterVideoUrl || asset.fileUrl || asset.masterImageUrl || asset.thumbnailUrl;
+    if (!asset?.id) {
+      if (sourceUrl) window.open(sourceUrl, '_blank');
+      return;
     }
+    // Route through the ownership-scoped download proxy (same-origin, streams
+    // the R2 bytes) instead of fetching the raw R2 URL, which sends no CORS
+    // headers and made the fetch throw. saveMediaToDevice hands the File to
+    // the native share sheet ("Save Video" on iPhone) when supported, else
+    // downloads it, and keeps a new-tab fallback if the proxy itself fails.
+    await saveMediaToDevice(asset.id, { title: asset.title, sourceUrl });
   };
 
   // Category selection view
