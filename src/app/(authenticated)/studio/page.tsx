@@ -99,10 +99,10 @@ type VideoPlanPreview = {
  *  not a thing she reads: PLAN_CHANGED and PLAN_NOT_APPROVED always land as words. */
 const PLAN_ERROR_MESSAGES: Record<string, string> = {
   PLAN_CHANGED:
-    'The script changed after you approved it, so I stopped instead of making a different video. Nothing was made - press Launch Project and check the new lines first.',
+    'The script changed after you approved it, so I stopped instead of making a different video. Nothing was made - press Show me my script and check the new lines first.',
   PLAN_NOT_APPROVED:
-    'There is no approved script on this video yet, so nothing was made. Press Launch Project and I will show you the exact lines first.',
-  PROJECT_NOT_FOUND: 'I could not find that video any more, so nothing was made. Press Launch Project to build a new plan.',
+    'There is no approved script on this video yet, so nothing was made. Press Show me my script and I will show you the exact lines first.',
+  PROJECT_NOT_FOUND: 'I could not find that video any more, so nothing was made. Press Show me my script to build a new plan.',
   SCRIPT_CONFLICT:
     'Your brief and your chat ask for different words, so I stopped instead of guessing which one you meant. Tell me which script is the real one.',
   COMPONENTS_NOT_PLACED:
@@ -1068,7 +1068,7 @@ export default function StudioPage() {
           // planner reads every user turn, plus every component she relayed.
           conversation: facelessRelayedConversation,
           components: facelessRelayedComponents,
-          actionHint: 'Press Launch Project to see your exact lines',
+          actionHint: 'Press Show me my script to see your exact lines',
           // The Faceless box runs the Faceless engine ('faceless' | 'scene').
           // Without it the backend defaults to Scene and her words-or-nothing
           // rules never apply.
@@ -1136,13 +1136,20 @@ export default function StudioPage() {
       if (!preview) {
         // A plan with no lines is not a plan: say so instead of showing an empty
         // script and letting a render start from nothing.
-        throw new Error('The plan came back without any lines, so nothing was made. Press Launch Project to plan again.');
+        throw new Error('The plan came back without any lines, so nothing was made. Press Show me my script to plan again.');
       }
       setIsSubmittingFaceless(false);
       // The plan is the new attempt, so a notice about an older failure no longer
       // describes what is on screen.
       clearSavedFailureNotice();
       setFacelessPlan(preview);
+      // A PLAN IS NOT A RENDER: the green "Generating video" line means a video
+      // is really being generated, so a plan that just came back clears any
+      // earlier launch's line (and its saved copy) — only a render that
+      // actually starts (setFacelessSubmitted(true) in handleMakeFacelessVideo)
+      // can put it back.
+      setFacelessSubmitted(false);
+      try { localStorage.removeItem(FACELESS_LAUNCH_CONFIRMATION_KEY); } catch {}
       // THE EXACT WORDS, IN THE CHAT (owner, Dec 11): the server's own message,
       // character for character — every spoken line, the lines that did not fit
       // named, and the end card. Nothing is summarised and nothing is reworded.
@@ -1247,6 +1254,23 @@ export default function StudioPage() {
   const dismissFacelessConfirmation = () => {
     setFacelessSubmitted(false);
     try { localStorage.removeItem(FACELESS_LAUNCH_CONFIRMATION_KEY); } catch {}
+  };
+
+  // CHANGING THE LENGTH CHANGES THE SCRIPT (owner): the lines she was reading
+  // were planned for the old length, so they stop being renderable the moment
+  // the length changes — and the chat tells her how to see the new ones.
+  const handleFacelessDurationChange = (next: number) => {
+    if (next === facelessDuration) return;
+    setFacelessDuration(next);
+    if (!facelessPlan) return;
+    setFacelessPlan(null);
+    setFacelessInjectedTurns({
+      token: `duration-${next}-${Date.now()}`,
+      turns: [{
+        role: 'assistant',
+        content: `The length is now ${next} seconds, so the lines you were reading were for the old length and nothing has been made yet. Press Show me my script and I will show you the exact lines for ${next} seconds.`
+      }]
+    });
   };
 
   // Show the server's reason AND write it down (owner, Dec 5). The message is
@@ -1627,7 +1651,7 @@ export default function StudioPage() {
                     </select>
                     <select
                       value={facelessDuration}
-                      onChange={(e) => setFacelessDuration(Number(e.target.value))}
+                      onChange={(e) => handleFacelessDurationChange(Number(e.target.value))}
                       className="flex-1 min-w-[90px] bg-theme-surface/50 border border-white/10 rounded-xl px-3 py-2 text-xs text-foreground focus:outline-none focus:border-white/30"
                     >
                       <option value={10}>10 seconds</option>
@@ -1742,7 +1766,7 @@ export default function StudioPage() {
                   suppressWand
                   submitted={facelessLocked}
                   injectedTurns={facelessInjectedTurns}
-                  actionHint="Press Launch Project to see your exact lines before anything is made"
+                  actionHint="Press Show me my script to see your exact lines before anything is made"
                   settledSettings={{ duration: String(facelessDuration), voice: facelessVoice, tone: facelessTone }}
                   empireContext={{ niche: userNiche || empireData?.niche, angle: empireData?.angle, targetCustomers: empireData?.targetCustomers, businessGoals: empireData?.businessGoals }}
                 />

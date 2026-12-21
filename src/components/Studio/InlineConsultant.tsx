@@ -159,6 +159,11 @@ interface InlineConsultantProps {
 }
 
 export function InlineConsultant({ context, initialMessage, className, idea, onGenerate, isParentGenerating, empireContext, settledSettings, suppressWand, submitted, onRefinedIdea, onConversation, onRelayedComponents, actionHint, injectedTurns }: InlineConsultantProps) {
+  // The Faceless box plans a script first ("Show me my script", purple) and only
+  // the green "Looks right, make my video" renders; the Scene box still has its
+  // own "Launch Project" button. Hint copy must name the button that is really
+  // on screen under this chat, so it is chosen by the flow, not hard-coded.
+  const isFacelessFlow = context === 'faceless';
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState('');
   const [isTyping, setIsTyping] = useState(false);
@@ -430,7 +435,7 @@ export function InlineConsultant({ context, initialMessage, className, idea, onG
   const conversationSummary = messages
     .filter(m => m.role === 'user')
     .map(m => m.content)
-    .join(' ');
+    .join('\n');
 
   const handleGenerate = () => {
     if (onGenerate && !isGenerating) {
@@ -546,7 +551,11 @@ export function InlineConsultant({ context, initialMessage, className, idea, onG
             onChange={(e) => setInput(e.target.value)}
             placeholder={submitted
               ? "Type a new message to start a new request, or check Operations for your video"
-              : suppressWand ? "Chat with the AI to refine your idea, then launch..." : (canGenerate ? "Type to refine, or tap Generate..." : "Ask...")}
+              : suppressWand
+                ? (isFacelessFlow
+                    ? "Chat with the AI to refine your idea, then press Show me my script..."
+                    : "Chat with the AI to refine your idea, then press Launch Project...")
+                : (canGenerate ? "Type to refine, or tap Generate..." : "Ask...")}
             className="flex-1 bg-theme-surface/50 border border-theme rounded-xl px-2.5 py-2 text-xs focus:outline-none focus:border-white/40 transition-all placeholder:text-slate-600"
           />
           {/* Wand — appears once conversation started (hidden in suppressWand/Launch-Project mode) */}
@@ -584,7 +593,9 @@ export function InlineConsultant({ context, initialMessage, className, idea, onG
           <ArrowDown className="w-2.5 h-2.5 text-primary" />
           <span className="text-[9px] font-bold text-primary uppercase tracking-widest">
             {suppressWand
-              ? "Refine here — then hit the Launch Project button"
+              ? (isFacelessFlow
+                  ? "Refine here — then press Show me my script"
+                  : "Refine here — then press Launch Project")
               : (readyToGenerate ? "Ready to generate!" : canGenerate ? "Tap Generate when ready, or keep chatting" : "Chat with the AI to refine your idea")}
           </span>
         </div>
